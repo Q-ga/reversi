@@ -14,6 +14,7 @@ import { loadSettings, saveSettings } from "./settings.js";
 import { registry, isDebugMode } from "./variants.js";
 import { mountDebugPanel } from "./debugpanel.js";
 import { PLACE_SOUND_THEME, placeSfxKeyOf } from "./theme_place.js";
+import { registerFlipThemes, applyFlipVariants } from "./theme_flip.js";
 import { watchReducedMotion } from "./motion.js";
 import {
   listProfiles, addProfile, updateProfile, deleteProfile, addGame, listGames, MAX_PROFILES,
@@ -256,7 +257,7 @@ async function doMove(r, c) {
       onAppear: () => audio.playAppear(),              // 出現（フッ・極小）
       onLand: () => audio.playPlace(),                 // 着地（コツ・主役）
       onFlipLift: () => audio.playFlipLift(),          // 号砲の持ち上げ（スッ）
-      onFlipLand: (i) => audio.playFlipLand(i),        // 各めくりの着地（コツ・連鎖で上昇）
+      onFlipLand: (i) => audio.playFlipLandLayered(i, flippedCount), // 各めくりの着地（基音層＋上モノ層・#7）
       isBig,
       // ④ 角／大量返しは着地でフリーズし、光＋音を先に出してからめくる
       onImpact: () => {
@@ -583,8 +584,10 @@ async function openProfiles() {
 // 選択中バリアント（実装値ごと）を取り出して適用する。
 // （初代ダミーテーマ demo は実テーマ到着により役目終了・削除済み——issue #6）
 registry.register(PLACE_SOUND_THEME); // 着石音（基音層）：定義は src/theme_place.js
+registerFlipThemes(registry);         // めくり音（#7）：基音層（質感）＋上モノ層（連鎖演出）
 const variantSelection = registry.resolve(location.search);
 audio.setPlaceVariant(placeSfxKeyOf(variantSelection));
+applyFlipVariants(variantSelection, audio); // めくり音の選択を audio へ適用（既定＝現行と同一）
 // 切替パネルは ?debug=1 のときだけ生成する（フラグ無しではDOMに存在しない）
 if (isDebugMode(location.search)) {
   mountDebugPanel(registry, variantSelection);
