@@ -13,6 +13,7 @@ import * as audio from "./audio.js";
 import { loadSettings, saveSettings } from "./settings.js";
 import { registry, isDebugMode } from "./variants.js";
 import { registerStoneThemes, resolveStoneVariants } from "./theme_stone.js";
+import { FLIP_TIMING_THEME } from "./theme_timing.js";
 import { mountDebugPanel } from "./debugpanel.js";
 import { PLACE_SOUND_THEME, placeSfxKeyOf } from "./theme_place.js";
 import { registerFlipThemes, applyFlipVariants } from "./theme_flip.js";
@@ -151,7 +152,9 @@ function startMatch(cfg) {
   match = { ...cfg, startedAt: Date.now(), moves: [] };
   state = newGame(BLACK);
   if (!view) {
-    view = createBoardView($("board3d"), onCell);
+    // めくりタイミング・プリセット（#10）を盤ビューへ。未指定・不正IDは既定（現状）。
+    view = createBoardView($("board3d"), onCell, undefined,
+      registry.variantOf("flipTiming", variantSelection)?.timing);
     // 石マテリアルの比較ビルド（issue #9）：URLで選択中のバリアントを盤ビューへ適用
     view.setStoneMaterialVariants(resolveStoneVariants(registry, variantSelection));
     if (location.search.includes("slow")) window.__view = view; // デバッグ用
@@ -591,6 +594,7 @@ registry.register(PLACE_SOUND_THEME); // 着石音（基音層）：定義は sr
 registerFlipThemes(registry);         // めくり音（#7）：基音層（質感）＋上モノ層（連鎖演出）
 registerGameoverTheme(registry);      // 終局音（#8）：豪華化バリアント。定義は theme_gameover.js
 registerStoneThemes(registry);        // 石マテリアル（#9）：黒=漆黒クリアコート／白=パール磁器。定義は theme_stone.js
+registry.register(FLIP_TIMING_THEME); // めくりタイミング（#10）：4プリセット。適用は startMatch の createBoardView
 const variantSelection = registry.resolve(location.search);
 audio.setPlaceVariant(placeSfxKeyOf(variantSelection));
 applyFlipVariants(variantSelection, audio); // めくり音の選択を audio へ適用（既定＝現行と同一）
