@@ -12,6 +12,7 @@ import { buildCSV, buildJSON } from "./exporter.js";
 import * as audio from "./audio.js";
 import { loadSettings, saveSettings } from "./settings.js";
 import { registry, isDebugMode } from "./variants.js";
+import { registerStoneThemes, resolveStoneVariants } from "./theme_stone.js";
 import { mountDebugPanel } from "./debugpanel.js";
 import { PLACE_SOUND_THEME, placeSfxKeyOf } from "./theme_place.js";
 import { registerFlipThemes, applyFlipVariants } from "./theme_flip.js";
@@ -151,6 +152,8 @@ function startMatch(cfg) {
   state = newGame(BLACK);
   if (!view) {
     view = createBoardView($("board3d"), onCell);
+    // 石マテリアルの比較ビルド（issue #9）：URLで選択中のバリアントを盤ビューへ適用
+    view.setStoneMaterialVariants(resolveStoneVariants(registry, variantSelection));
     if (location.search.includes("slow")) window.__view = view; // デバッグ用
   }
   view.setEffectsEnabled(appSettings.effectsOn); // 設定のエフェクト演出ON/OFFを反映
@@ -587,6 +590,7 @@ async function openProfiles() {
 registry.register(PLACE_SOUND_THEME); // 着石音（基音層）：定義は src/theme_place.js
 registerFlipThemes(registry);         // めくり音（#7）：基音層（質感）＋上モノ層（連鎖演出）
 registerGameoverTheme(registry);      // 終局音（#8）：豪華化バリアント。定義は theme_gameover.js
+registerStoneThemes(registry);        // 石マテリアル（#9）：黒=漆黒クリアコート／白=パール磁器。定義は theme_stone.js
 const variantSelection = registry.resolve(location.search);
 audio.setPlaceVariant(placeSfxKeyOf(variantSelection));
 applyFlipVariants(variantSelection, audio); // めくり音の選択を audio へ適用（既定＝現行と同一）
