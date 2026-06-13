@@ -15,6 +15,7 @@ import { registry, isDebugMode } from "./variants.js";
 import { mountDebugPanel } from "./debugpanel.js";
 import { PLACE_SOUND_THEME, placeSfxKeyOf } from "./theme_place.js";
 import { registerFlipThemes, applyFlipVariants } from "./theme_flip.js";
+import { registerGameoverTheme, gameoverSoundsFor } from "./theme_gameover.js";
 import { watchReducedMotion } from "./motion.js";
 import {
   listProfiles, addProfile, updateProfile, deleteProfile, addGame, listGames, MAX_PROFILES,
@@ -585,9 +586,11 @@ async function openProfiles() {
 // （初代ダミーテーマ demo は実テーマ到着により役目終了・削除済み——issue #6）
 registry.register(PLACE_SOUND_THEME); // 着石音（基音層）：定義は src/theme_place.js
 registerFlipThemes(registry);         // めくり音（#7）：基音層（質感）＋上モノ層（連鎖演出）
+registerGameoverTheme(registry);      // 終局音（#8）：豪華化バリアント。定義は theme_gameover.js
 const variantSelection = registry.resolve(location.search);
 audio.setPlaceVariant(placeSfxKeyOf(variantSelection));
 applyFlipVariants(variantSelection, audio); // めくり音の選択を audio へ適用（既定＝現行と同一）
+audio.applyGameoverVariant(gameoverSoundsFor(registry, variantSelection)); // 終局音の選択を適用
 // 切替パネルは ?debug=1 のときだけ生成する（フラグ無しではDOMに存在しない）
 if (isDebugMode(location.search)) {
   mountDebugPanel(registry, variantSelection);
