@@ -1,10 +1,10 @@
 // 着石音バリアント（issue #6）のE2E検証——CDP発音カウント。
-//   ①?debug=1 パネルに着石音テーマが出る（4案・select初期値がURL指定どおり）
+//   ①?debug=1 パネルに着石音テーマが出る（5案・select初期値がURL指定どおり）
 //   ②各案で2手打つと、選択した案のバッファがちょうど2回鳴る（≒URL/パネル切替が音に効いている）
 //   ③全ての手で2層音（出現フッ＋着地コツ）が維持される（flip_lift×4＝出現2＋号砲2、着地2、めくり着地2）
 //   ④非選択案の着石音は1回も鳴らない（取り違えなし）
 // 発音の同定は AudioBufferSourceNode.start をフックし、バッファ長（ms）で行う。
-// 各案の再生長は識別子を兼ねて変えてある：現行420 / B(mass)550 / C(hard)320 / D(hall)950。
+// 各案の再生長は識別子を兼ねて変えてある：現行420 / B(mass)550 / C(hard)320 / D(hall)950 / E(snap)700。
 // ループ再生（BGM）は loop フラグで除外する。
 //
 // 教訓ガード（第1波レビュー由来）：
@@ -93,6 +93,7 @@ const CASES = [
   { id: "mass", search: "?debug=1&slow=1&variant=placeSound:mass", ms: 550 },
   { id: "hard", search: "?debug=1&slow=1&variant=placeSound:hard", ms: 320 },
   { id: "hall", search: "?debug=1&slow=1&variant=placeSound:hall", ms: 950 },
+  { id: "snap", search: "?debug=1&slow=1&variant=placeSound:snap", ms: 700 },
 ];
 const PLACE_MS = CASES.map((c) => c.ms); // 着石音ファミリーの全長（取り違え検出用）
 const LIFT_MS = 100; // flip_lift.wav（出現フッ／号砲スッ）
@@ -124,8 +125,8 @@ const near = (a, b) => Math.abs(a - b) <= 5; // リサンプル誤差の許容�
       const sfx = r.snd.filter((s) => !s.loop); // BGM(loop)除外
       const cnt = (ms) => sfx.filter((s) => near(s.ms, ms)).length;
       const wrongPlace = PLACE_MS.filter((ms) => ms !== c.ms).reduce((n, ms) => n + cnt(ms), 0);
-      check(`案${c.id}: パネルに着石音テーマ（4案・select=${c.id}）`,
-        r.select === c.id && r.options === 4, { select: r.select, options: r.options });
+      check(`案${c.id}: パネルに着石音テーマ（5案・select=${c.id}）`,
+        r.select === c.id && r.options === 5, { select: r.select, options: r.options });
       check(`案${c.id}: 着地音=選択案(${c.ms}ms)が2手でちょうど2回・他案0回`,
         cnt(c.ms) === 2 && wrongPlace === 0, { sfx });
       check(`案${c.id}: 2層音維持（出現+号砲=flip_lift×4・めくり着地×2）`,

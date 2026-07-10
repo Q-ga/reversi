@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createRegistry } from "../src/variants.js";
 import { BIG_FLIP_THRESHOLD } from "../src/events.js";
 import {
-  flipBaseRate, topCap, sparkPlan, harpPlan,
+  flipBaseRate, topCap, sparkPlan, harpPlan, celestaPlan,
   FLIP_BASE_THEME, FLIP_TOP_THEME,
   createTopPlayer, registerFlipThemes, applyFlipVariants,
 } from "../src/theme_flip.js";
@@ -116,6 +116,25 @@ test("harpPlan: 変動則＝gain は i と total の双方に対して単調非�
   assert.ok(harpPlan(5, 1).gain < harpPlan(5, 10).gain);
 });
 
+// ============ celestaPlan（チェレスタ星屑・新案） ============
+
+test("celestaPlan: ピッチ(rate)は長三和音のアルペジオを単調に昇り終端で頭打ち", () => {
+  for (let i = 0; i < 6; i++) {
+    assert.ok(celestaPlan(i + 1, 10).rate > celestaPlan(i, 10).rate, `i=${i}`);
+  }
+  assert.equal(celestaPlan(6, 10).rate, celestaPlan(20, 10).rate); // 表の終端で頭打ち
+  assert.equal(celestaPlan(0, 5).rate, 1);
+  assert.equal(celestaPlan(1, 5).rate, Math.pow(2, 4 / 12));  // 長3度
+  assert.equal(celestaPlan(3, 5).rate, 2);                    // 1オクターブ上
+  assert.equal(celestaPlan(6, 5).rate, 4);                    // 2オクターブ上（rate過大を防ぐ上限）
+});
+
+test("celestaPlan: 変動則＝gain は i と total の双方に対して単調非減少", () => {
+  for (let i = 0; i < 10; i++) assert.ok(celestaPlan(i + 1, 10).gain >= celestaPlan(i, 10).gain);
+  assert.ok(celestaPlan(3, 1).gain < celestaPlan(3, 10).gain);
+  assert.ok(celestaPlan(6, 1).gain < celestaPlan(6, 10).gain); // 全手最大演出禁止
+});
+
 // ============ テーマ定義 ============
 
 test("テーマ定義: 基音層の既定は現行の flip_land（gain 0.9）", () => {
@@ -171,6 +190,20 @@ test("createTopPlayer(balatro): 大量返しでは燃焼レイヤーが重なる
   assert.equal(sparks.length, 8);       // キラリは全数
   assert.equal(flames.length, 6);       // i>=2 から燃える
   assert.ok(flames.at(-1).gain > flames[0].gain); // 燃えは強まる
+});
+
+test("createTopPlayer(celesta): 1枚ごとに音板が1発、アルペジオを上る", () => {
+  const { calls, playSfx } = sfxRecorder();
+  const play = createTopPlayer("celesta", playSfx);
+  for (let i = 0; i < 4; i++) play(i, 4);
+  assert.deepEqual(calls.map((c) => c.name), Array(4).fill("flip_top_celesta"));
+  for (let i = 0; i < 3; i++) assert.ok(calls[i + 1].rate > calls[i].rate);
+});
+
+test("テーマ定義: 基音層に漆（lacquer）、上モノ層にチェレスタ（celesta）の新案がある", () => {
+  const lac = FLIP_BASE_THEME.variants.find((v) => v.id === "lacquer");
+  assert.ok(lac && lac.sfx === "flip_land_lacquer");
+  assert.ok(FLIP_TOP_THEME.variants.some((v) => v.id === "celesta"));
 });
 
 test("createTopPlayer(harp): 1枚ごとに弦が1発、音階を上る", () => {

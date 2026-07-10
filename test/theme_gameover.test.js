@@ -28,6 +28,14 @@ test("テーマ定義: 現状案を含む2案以上あり、既定は現状案",
   assert.ok(GAMEOVER_THEME.variants.some((v) => v.id === "classic"));
 });
 
+test("テーマ定義: 新案D（大聖堂）が _cath 系の専用WAVを参照する", () => {
+  const cath = GAMEOVER_THEME.variants.find((v) => v.id === "cathedral");
+  assert.ok(cath, "案D（cathedral）が定義されている");
+  assert.equal(cath.sounds.gameover[0], "fanfare_win_cath");
+  assert.equal(cath.sounds["gameover-draw"][0], "fanfare_lose_cath");
+  assert.equal(cath.sounds.shutout[0], "fanfare_shutout_cath");
+});
+
 test("出し分け構造: 全バリアントが終局3タグすべてを [バッファ名, ゲイン] で定義する", () => {
   for (const v of GAMEOVER_THEME.variants) {
     for (const tag of GAMEOVER_TAGS) {

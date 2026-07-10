@@ -37,6 +37,12 @@ test("placeSound: 各バリアントは id/label/sfxKey を持ち、sfxKey は�
   }
 });
 
+test("placeSound: 新案E（打碁パチィン）が place_e として存在する", () => {
+  const snap = PLACE_SOUND_THEME.variants.find((v) => v.id === "snap");
+  assert.ok(snap, "案E（snap）が定義されている");
+  assert.equal(snap.sfxKey, "place_e");
+});
+
 test("placeSound: 現行案以外の sfxKey は place_ 始まり（audio.js の追加WAV表と対応）", () => {
   for (const v of PLACE_SOUND_THEME.variants) {
     if (v.sfxKey === "place") continue;

@@ -6,6 +6,7 @@
 //   ④ ?variant=flipBase:glass,flipTop:harp：基音=glass・ハープが各flipで1発・音階上昇
 //   ⑤ エスカレーション（balatro・__flipPlay直叩き）：i=0..9/total=10 でキラリのrate/gainが積み上がり、
 //      i>=2 で燃焼レイヤーが重なる（大量返しで燃える）＋変動則（total=1 と 10 で強度差）
+//   ⑥ ?variant=flipBase:lacquer,flipTop:celesta（新案）：基音=lacquer・チェレスタが各flipで1発・音階上昇
 // 発音の観測は ?audiotap=1 のときだけ有効になる window.__flipTap（発音指示の記録）を使う。
 //   実行: node scripts/check-flip-sound.mjs（devserver不要・内蔵静的サーバ使用）
 import { spawn } from "node:child_process";
@@ -173,6 +174,18 @@ function checkBase(tap, expectName) {
     const vrSparks = r5.vr.filter((t) => t.name === "flip_top_spark");
     check("⑤ 変動則：同じiでも total=1 は total=10 より弱い（全手最大演出禁止）",
       vrSparks.length === 2 && vrSparks[0].gain < vrSparks[1].gain, vrSparks);
+
+    // ⑥ 基音=漆 × 上モノ=チェレスタ（新案どうしの独立適用）
+    await goto("&variant=flipBase:lacquer,flipTop:celesta");
+    const r6 = await evalIn(send, PLAY_AND_TAP);
+    const b6 = checkBase(r6.tap, "flip_land_lacquer");
+    const cels = r6.tap.filter((t) => t.name === "flip_top_celesta");
+    const lastCels = cels.slice(-2);
+    check("⑥ 基音=lacquer：発音4/4・ピッチ上昇維持", b6.okCount && b6.okName && b6.okRise, b6.base);
+    check("⑥ 上モノ=celesta：各flipで1発（4/4）・最終手で音階上昇",
+      cels.length === 4 && lastCels.length === 2 && lastCels[1].rate > lastCels[0].rate
+      && r6.err.length === 0,
+      { celesta: cels.length, err: r6.err });
 
     console.log(JSON.stringify(results, null, 2));
     console.log(results.every((r) => r.ok) ? "ALL PASS" : "FAIL あり");
