@@ -29,9 +29,10 @@ export const FLIP_BASE_THEME = Object.freeze({
   label: "めくり基音",
   defaultId: "wood",
   variants: [
-    { id: "wood",  label: "木（現行）",   sfx: "flip_land",       gain: 0.9 },
-    { id: "stone", label: "石（硬質）",   sfx: "flip_land_stone", gain: 0.85 },
-    { id: "glass", label: "硝子（澄音）", sfx: "flip_land_glass", gain: 0.7 },
+    { id: "wood",    label: "木（現行）",   sfx: "flip_land",         gain: 0.9 },
+    { id: "stone",   label: "石（硬質）",   sfx: "flip_land_stone",   gain: 0.85 },
+    { id: "glass",   label: "硝子（澄音）", sfx: "flip_land_glass",   gain: 0.7 },
+    { id: "lacquer", label: "漆（艶コッ）", sfx: "flip_land_lacquer", gain: 0.85 },
   ],
 });
 
@@ -72,6 +73,16 @@ export function harpPlan(i = 0, total = 0) {
   return { rate, gain };
 }
 
+// チェレスタ（星屑）：1枚ごとに長三和音のアルペジオを1段ずつ昇る。キラリ（全音上昇）と
+// ハープ（ペンタ）の中間の「澄んだ和音感」。終端（2オクターブ上）で頭打ち＝rate過大を防ぐ。
+const ARPEGGIO = Object.freeze([0, 4, 7, 12, 16, 19, 24]);
+export function celestaPlan(i = 0, total = 0) {
+  const idx = Math.min(Math.max(0, i), ARPEGGIO.length - 1);
+  const rate = Math.pow(2, ARPEGGIO[idx] / 12);
+  const gain = 0.5 * (0.5 + 0.5 * (idx / (ARPEGGIO.length - 1))) * topCap(total);
+  return { rate, gain };
+}
+
 // 上モノ層テーマ：既定 none は「鳴らさない」＝現行挙動そのもの。
 export const FLIP_TOP_THEME = Object.freeze({
   id: "flipTop",
@@ -81,6 +92,7 @@ export const FLIP_TOP_THEME = Object.freeze({
     { id: "none",    label: "なし（現行）" },
     { id: "balatro", label: "キラリ積み上げ" },
     { id: "harp",    label: "階段ハープ" },
+    { id: "celesta", label: "チェレスタ（星屑）" },
   ],
 });
 
@@ -98,6 +110,12 @@ export function createTopPlayer(variantId, playSfx) {
     return (i, total) => {
       const p = harpPlan(i, total);
       playSfx("flip_top_harp", { rate: p.rate, gain: p.gain });
+    };
+  }
+  if (variantId === "celesta") {
+    return (i, total) => {
+      const p = celestaPlan(i, total);
+      playSfx("flip_top_celesta", { rate: p.rate, gain: p.gain });
     };
   }
   return null;
