@@ -24,6 +24,8 @@ export const PLACE_SOUND_THEME = freezeDeep({
     { id: "hard", label: "案C 硬質（カッ）", sfxKey: "place_c" },
     // 案D：響盤。盤の共鳴モード＋ホール残響の「コォン」（余韻で高級感）
     { id: "hall", label: "案D 響盤（コォン）", sfxKey: "place_d" },
+    // 案E：打碁。本物の碁石打ちの快音「パチィン」（鋭いスナップ＋石の鳴き＋盤の響きの尾）
+    { id: "snap", label: "案E 打碁（パチィン）", sfxKey: "place_e" },
   ],
 });
 

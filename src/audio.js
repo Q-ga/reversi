@@ -33,7 +33,7 @@ let currentBgm = null;
 let bgmRunning = false;
 
 // 音源を更新したらここを上げる（Service Worker等の旧キャッシュを確実に回避）
-const AUDIO_VER = 11;
+const AUDIO_VER = 12;
 // モジュール読込時にファイルを先読み（decodeはinit後）
 for (const [k, url] of Object.entries({ ...SFX_FILES, ...BGM_FILES })) {
   fetch(`${url}?v=${AUDIO_VER}`).then((r) => r.arrayBuffer()).then((ab) => { rawBuffers[k] = ab; }).catch(() => {});
@@ -220,6 +220,7 @@ const PLACE_VARIANT_FILES = {
   place_b: "./audio/place_b.wav", // 案B 重打（ドスッ）
   place_c: "./audio/place_c.wav", // 案C 硬質（カッ）
   place_d: "./audio/place_d.wav", // 案D 響盤（コォン）
+  place_e: "./audio/place_e.wav", // 案E 打碁（パチィン）
 };
 let placeSfxKey = "place"; // playPlace が再生するバッファ名（既定＝現行 place.wav）
 
@@ -255,9 +256,11 @@ import { flipBaseRate } from "./theme_flip.js";
 const FLIP_VARIANT_FILES = {
   flip_land_stone: "./audio/flip_land_stone.wav",
   flip_land_glass: "./audio/flip_land_glass.wav",
+  flip_land_lacquer: "./audio/flip_land_lacquer.wav",
   flip_top_spark: "./audio/flip_top_spark.wav",
   flip_top_flame: "./audio/flip_top_flame.wav",
   flip_top_harp: "./audio/flip_top_harp.wav",
+  flip_top_celesta: "./audio/flip_top_celesta.wav",
 };
 // 先読み。init() 前に届けば既存の decode 一括処理に乗り、init() 後に届いた分はここで即 decode する
 // （既存の先読みと違いモジュール末尾＝開始が遅い分、到着が init を跨ぐレースを自前で潰す）。
@@ -321,6 +324,9 @@ const GAMEOVER_SFX_FILES = {
   fanfare_win_orch: "./audio/fanfare_win_orch.wav",
   fanfare_lose_orch: "./audio/fanfare_lose_orch.wav",
   fanfare_shutout_orch: "./audio/fanfare_shutout_orch.wav",
+  fanfare_win_cath: "./audio/fanfare_win_cath.wav",
+  fanfare_lose_cath: "./audio/fanfare_lose_cath.wav",
+  fanfare_shutout_cath: "./audio/fanfare_shutout_cath.wav",
 };
 // 先読み（冒頭の既存ループと同方式）。init() 前に届けば rawBuffers 経由で init がdecodeし、
 // init() 後に届いた分はここで直接decodeする（後着の取りこぼし防止）。

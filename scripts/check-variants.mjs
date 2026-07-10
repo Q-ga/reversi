@@ -88,10 +88,10 @@ const OBSERVE = `({
     const r3 = await evalIn(send, OBSERVE);
     check("③ 不正IDは既定値currentへフォールバック", r3.select === "current", r3);
 
-    // ④ ?debug=1：パネル表示・selectは既定値current・選択肢は3案以上（現状含む4案）
+    // ④ ?debug=1：パネル表示・selectは既定値current・選択肢は3案以上（現状含む5案）
     await goto(`${BASE}/?debug=1`);
     const r4 = await evalIn(send, OBSERVE);
-    check("④ ?debug=1 でパネル表示＆select=current＆4案", r4.panel === true && r4.select === "current" && r4.options === 4, r4);
+    check("④ ?debug=1 でパネル表示＆select=current＆5案", r4.panel === true && r4.select === "current" && r4.options === 5, r4);
 
     // ⑤ パネルで案massへ切替→URL更新＆リロード→適用される（debug=1は維持）
     await evalIn(send, `(()=>{ const s=document.querySelector('#variant-panel select[data-theme="placeSound"]');

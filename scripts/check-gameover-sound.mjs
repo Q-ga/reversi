@@ -1,8 +1,9 @@
 // 終局音バリアントのE2E検証（issue #8）：?debug=1 の実機通しで「終局まで打って音が切り替わる」を確認する。
-//   ①?debug=1 でパネルに「終局音」テーマ（3案）が出る・既定は classic
+//   ①?debug=1 でパネルに「終局音」テーマ（4案）が出る・既定は classic
 //   ②既定のまま終局（最短完封9手・黒13-0）→ 現状音 fanfare_win が gameover＋shutout で2回鳴る
 //   ③パネルで案B(royal)へ切替 → URL更新＆リロード → 終局で royal の勝利音＋完封レイヤーが鳴り、現状音は鳴らない
 //   ④URL直接指定で案C(orchestra) → 終局で orchestra の勝利音＋完封レイヤーが鳴る
+//   ⑤URL直接指定で案D(cathedral・新案) → 終局で cathedral の勝利音＋完封レイヤーが鳴る
 // 再生音の識別は AudioBufferSourceNode.start をフックし AudioBuffer の長さ（秒）で行う
 // （gen-audio.mjs 側で案ごとにバッファ長を変えてある）。
 // 教訓の反映：使い捨てプロファイル(mkdtemp)＋終了待ち後に削除／接続先ガード／
@@ -27,6 +28,7 @@ const DUR = {
   fanfare_win: 1.4,
   fanfare_win_royal: 3.2, fanfare_shutout_royal: 3.0,
   fanfare_win_orch: 3.4, fanfare_shutout_orch: 3.1,
+  fanfare_win_cath: 3.7, fanfare_shutout_cath: 3.3,
 };
 
 // 内蔵静的サーバ（check-variants.mjs と同じ no-store 方式・本worktreeのROOTを配信）
@@ -136,12 +138,12 @@ const count = (arr, v) => arr.filter((x) => x === v).length;
     await send("Page.addScriptToEvaluateOnNewDocument", { source: HOOK });
     const goto = async (url, wait = 1800) => { await send("Page.navigate", { url }); await sleep(wait); };
 
-    // ① ?debug=1：パネルに終局音テーマ（classic/royal/orchestra）・既定はclassic
+    // ① ?debug=1：パネルに終局音テーマ（classic/royal/orchestra/cathedral）・既定はclassic
     await goto(`${BASE}/?slow=1&debug=1`);
     const r1 = await evalIn(send, OBSERVE);
-    check("① パネルに終局音テーマ3案・既定classic",
+    check("① パネルに終局音テーマ4案・既定classic",
       r1?.panel === true && r1?.go?.value === "classic"
-      && JSON.stringify(r1?.go?.options) === JSON.stringify(["classic", "royal", "orchestra"]), r1);
+      && JSON.stringify(r1?.go?.options) === JSON.stringify(["classic", "royal", "orchestra", "cathedral"]), r1);
 
     // ② 既定（現状）：終局＝完封で fanfare_win(1.4s) が gameover＋shutout の2回鳴る
     const r2 = await evalIn(send, PLAY_SHUTOUT);
@@ -172,6 +174,16 @@ const count = (arr, v) => arr.filter((x) => x === v).length;
       && count(r4b?.played ?? [], DUR.fanfare_win_orch) === 1
       && count(r4b?.played ?? [], DUR.fanfare_shutout_orch) === 1
       && count(r4b?.played ?? [], DUR.fanfare_win) === 0, r4b);
+
+    // ⑤ URL直接指定で cathedral（新案） → 勝利音＋完封レイヤーが鳴る
+    await goto(`${BASE}/?slow=1&debug=1&variant=gameoverSound:cathedral`);
+    const r5a = await evalIn(send, OBSERVE);
+    const r5b = await evalIn(send, PLAY_SHUTOUT);
+    check("⑤ cathedral（URL直接指定）：勝利3.7s＋完封レイヤー3.3s",
+      r5a?.go?.value === "cathedral" && r5b?.over === true
+      && count(r5b?.played ?? [], DUR.fanfare_win_cath) === 1
+      && count(r5b?.played ?? [], DUR.fanfare_shutout_cath) === 1
+      && count(r5b?.played ?? [], DUR.fanfare_win) === 0, r5b);
 
     console.log(JSON.stringify(results, null, 2));
     console.log(failed ? "RESULT: FAIL" : "RESULT: ALL PASS");

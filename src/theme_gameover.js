@@ -40,11 +40,21 @@ export const GAMEOVER_THEME = Object.freeze({
     {
       id: "orchestra",
       label: "案C オーケストラ（ティンパニ＋ヒット）",
-      // ティンパニロール＋ブラスヒット連打＋シンバル様クラッシュ＋深いリバーブ
+      // ティンパニロール＋tutti打撃（IV→V→I）＋シンバルクラッシュ＋深いリバーブ
       sounds: {
         gameover: ["fanfare_win_orch", 1.0],
         "gameover-draw": ["fanfare_lose_orch", 0.7],
         shutout: ["fanfare_shutout_orch", 0.9],
+      },
+    },
+    {
+      id: "cathedral",
+      label: "案D 大聖堂（鐘＋聖歌隊）",
+      // カリヨン（教会鐘の非整数部分音）＋聖歌隊パッドのアーメン終止＋石造の長い残響
+      sounds: {
+        gameover: ["fanfare_win_cath", 1.0],
+        "gameover-draw": ["fanfare_lose_cath", 0.7],
+        shutout: ["fanfare_shutout_cath", 0.9],
       },
     },
   ],

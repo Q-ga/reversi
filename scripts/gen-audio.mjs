@@ -231,291 +231,617 @@ const BR = 32000;
   console.log("✔", writeWav("bgm_close.wav", normalize(seamless(b, BR), 0.85), BR));
 }
 
-// ===================== めくり音バリアント（issue #7・基音層/上モノ層） =====================
-// CONTEXT.md「基音層/上モノ層」。基音層＝flip_land の質感違い（石/硝子）、上モノ層＝連鎖
-// エスカレーション演出（キラリ/燃焼/ハープ）。テーマ定義は src/theme_flip.js、再生は src/audio.js。
-// 既存ブロックには触れない追記。各案ともこの DSP 定義から `node scripts/gen-audio.mjs` で再現生成できる。
+// ===================== 追加DSPヘルパー（バリアント再設計用・追記のみ） =====================
+// 方針（v1落第「光と音が単調で安っぽい」への回答）：
+//   ・裸の正弦波/三角波を主役にしない。実物体のモード共鳴（非整数比の減衰正弦の束）で「物」を鳴らす
+//   ・打撃は帯域整形したノイズトランジェント（何が何に当たるかを中心周波数・Q・減衰で描く）
+//   ・合奏はデチューン重ね（奏者ごとの微小ピッチ差＝うねり）、残響はダンピング付きホールリバーブ
+//   ・乱数は全ブロック seed 付き（バリアントWAVは再実行で同一バイトを再現生成できる。
+//     現行系WAVのブロックは Math.random のままなので、全再実行後は現行系のみ git で復元すること）
+// 既存ヘルパー（tone/lowpass/normalize/reverb 等）の挙動は変更しない。
 
-// 基音バリアント(石)：木より硬く締まった「カッ」。芯が高く減衰が速い・非整数倍音で石の鳴り。
-{
-  const b = blank(0.11, SR);
-  for (let i = 0; i < b.length; i++) { const t = i / SR; b[i] += noise() * 0.5 * Math.exp(-t / 0.004); } // 硬いクリック
-  lowpass(b, 5200, SR);
-  tone(b, SR, { type: "sine", freq: 1050, t0: 0, dur: 0.05, gain: 0.5, decay: 0.014 });  // 硬い芯
-  tone(b, SR, { type: "sine", freq: 1709, t0: 0, dur: 0.04, gain: 0.22, decay: 0.010 }); // 非整数倍音＝石の鳴り
-  tone(b, SR, { type: "sine", freq: 420, t0: 0, dur: 0.08, gain: 0.4, decay: 0.03 });    // 締まったボディ
-  console.log("✔", writeWav("flip_land_stone.wav", normalize(b, 0.85), SR));
+// 決定的乱数（mulberry32）。[-1, 1) を返す。ブロックごとに固有 seed で独立。
+function makeRng(seed) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) | 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return (((t ^ (t >>> 14)) >>> 0) / 4294967296) * 2 - 1;
+  };
 }
 
-// 基音バリアント(硝子)：磁器/硝子の澄んだ「チン」。非整数比の上音＋極小チック、下支えの低音少々。
-{
-  const b = blank(0.16, SR);
-  for (let i = 0; i < b.length; i++) { const t = i / SR; b[i] += noise() * 0.18 * Math.exp(-t / 0.002); } // 極小チック
-  tone(b, SR, { type: "sine", freq: 1860, t0: 0, dur: 0.10, gain: 0.5, decay: 0.030 });  // 澄んだ芯
-  tone(b, SR, { type: "sine", freq: 2794, t0: 0, dur: 0.08, gain: 0.3, decay: 0.022 });  // 非整数比の上音＝硝子
-  tone(b, SR, { type: "sine", freq: 4470, t0: 0, dur: 0.05, gain: 0.14, decay: 0.014 }); // きらめき
-  tone(b, SR, { type: "sine", freq: 620, t0: 0, dur: 0.07, gain: 0.22, decay: 0.025 });  // 触感の下支え
-  console.log("✔", writeWav("flip_land_glass.wav", normalize(b, 0.8), SR));
+// 末尾フェード：バッファ終端の切れ目クリックを防ぐ（出力長＝識別子は変えない）。
+function fadeTail(buf, sr, sec = 0.12) {
+  const f = Math.min(Math.max(1, (sec * sr) | 0), buf.length);
+  const s0 = buf.length - f;
+  for (let i = 0; i < f; i++) buf[s0 + i] *= Math.cos(((i + 1) / f) * (Math.PI / 2));
+  return buf;
 }
 
-// 上モノ(キラリ)：短い高域ベル（基音＋5度＋オクターブ）。再生レートを上げて積み上がる前提の素材。
-{
-  const b = blank(0.22, SR);
-  tone(b, SR, { type: "sine", freq: 2093, t0: 0, dur: 0.16, gain: 0.5, attack: 0.001, decay: 0.05 });  // C7
-  tone(b, SR, { type: "sine", freq: 3136, t0: 0, dur: 0.12, gain: 0.28, attack: 0.001, decay: 0.04 }); // G7（5度＝きらめき）
-  tone(b, SR, { type: "sine", freq: 4186, t0: 0, dur: 0.08, gain: 0.16, attack: 0.001, decay: 0.03 }); // C8
-  for (let i = 0; i < (0.03 * SR) | 0; i++) { const t = i / SR; b[i] += noise() * 0.10 * Math.exp(-t / 0.008); } // 粒
-  console.log("✔", writeWav("flip_top_spark.wav", normalize(b, 0.6), SR));
-}
-
-// 上モノ(燃焼)：大量返しの後半で重ねる「ボッ」という炎の気配。ゆらぎ付きノイズ＋熱の低い芯。
-{
-  const b = blank(0.35, SR);
-  for (let i = 0; i < b.length; i++) {
-    const t = i / SR;
-    b[i] += noise() * 0.5 * Math.exp(-t / 0.12) * (0.6 + 0.4 * Math.sin(TAU * 28 * t)); // 炎のゆらぎ
+// バイクアッド帯域通過（RBJ）。in-place。材質の「硬さの帯域」を切り出す基本工具。
+function bandpassBuf(buf, sr, center, Q) {
+  const w = (TAU * center) / sr, alpha = Math.sin(w) / (2 * Q), cw = Math.cos(w);
+  const b0 = alpha, b2 = -alpha, a0 = 1 + alpha, a1 = -2 * cw, a2 = 1 - alpha;
+  let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+  for (let i = 0; i < buf.length; i++) {
+    const x = buf[i];
+    const y = (b0 * x + b2 * x2 - a1 * y1 - a2 * y2) / a0;
+    x2 = x1; x1 = x; y2 = y1; y1 = y;
+    buf[i] = y;
   }
-  lowpass(b, 2600, SR);
-  tone(b, SR, { type: "sine", freq: 140, t0: 0, dur: 0.3, gain: 0.2, attack: 0.01, decay: 0.12 }); // 熱の芯
-  console.log("✔", writeWav("flip_top_flame.wav", normalize(b, 0.6), SR));
+  return buf;
 }
 
-// 上モノ(ハープ)：Karplus-Strong の爪弾き1音（C5）。再生レートでペンタトニックを駆け上がる素材。
-{
-  const f0 = 523.25; // C5
-  const N = Math.round(SR / f0);
-  const b = blank(0.6, SR);
+// 別バッファをオフセット位置へ加算合成
+function mixAt(dst, src, offset = 0, gain = 1) {
+  const n = Math.min(dst.length - offset, src.length);
+  for (let i = 0; i < n; i++) dst[offset + i] += src[i] * gain;
+}
+
+// 帯域整形ノイズトランジェント：「何が何に当たったか」を帯域と減衰で描く打撃の皮膚。
+function noiseBurst(b, sr, { t0 = 0, dur, gain, decay, center = 0, Q = 1, rng }) {
+  const off = (t0 * sr) | 0;
+  const n = Math.min((dur * sr) | 0, b.length - off);
+  if (n <= 0) return;
+  const tmp = new Float32Array(n);
+  for (let i = 0; i < n; i++) tmp[i] = rng() * Math.exp(-(i / sr) / decay);
+  if (center > 0) bandpassBuf(tmp, sr, center, Q);
+  for (let i = 0; i < n; i++) b[off + i] += tmp[i] * gain;
+}
+
+// モード打撃：非整数比の減衰正弦の束＝実物体の共鳴。list は [周波数, ゲイン, 減衰秒] の配列。
+function modesInto(b, sr, t0, list, { attack = 0.0006 } = {}) {
+  for (const [f, g, dk] of list) {
+    tone(b, sr, { type: "sine", freq: f, t0, dur: Math.min(dk * 6, b.length / sr - t0), gain: g, attack, decay: dk });
+  }
+}
+
+// ホールリバーブ：ダンピング付きコム8本＋直列オールパス2段。既存 reverb（コム4本・無ダンピング）
+// の金属的な残響を置き換える上位版。高域から先に減衰する自然な尾を引く。出力長は dry と同じ。
+function hallReverb(dry, sr, { decay = 2.5, mix = 0.4, damp = 0.4, predelay = 0.015 } = {}) {
+  const N = dry.length;
+  const pd = (predelay * sr) | 0;
+  const wet = new Float32Array(N);
+  for (const Draw of [1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617]) {
+    const D = Math.max(1, Math.round((Draw * sr) / 44100));
+    const g = Math.pow(10, (-3 * (D / sr)) / decay);
+    const dl = new Float32Array(D);
+    let idx = 0, lp = 0;
+    for (let i = 0; i < N; i++) {
+      const x = i >= pd ? dry[i - pd] : 0;
+      const y = dl[idx];
+      lp += (1 - damp) * (y - lp); // フィードバック内ローパス＝高域から先に減衰
+      dl[idx] = x + lp * g;
+      wet[i] += y;
+      idx = (idx + 1) % D;
+    }
+  }
+  for (const [Draw, g] of [[225, 0.5], [556, 0.5]]) { // 拡散（コムの櫛状の癖を崩す）
+    const D = Math.max(1, Math.round((Draw * sr) / 44100));
+    const dl = new Float32Array(D);
+    let idx = 0;
+    for (let i = 0; i < N; i++) {
+      const x = wet[i], d = dl[idx], y = -g * x + d;
+      dl[idx] = x + g * y;
+      wet[i] = y;
+      idx = (idx + 1) % D;
+    }
+  }
+  const out = new Float32Array(N);
+  for (let i = 0; i < N; i++) out[i] = dry[i] * (1 - mix) + wet[i] * (mix / 8);
+  return out;
+}
+
+// ブラス合奏の1音：唇→管の倍音列（saw）を奏者4人の微小デチューンで重ね、
+// アタックの音程スクープ（下から当てる）＋遅れて掛かるビブラート＋膨らみで「生の合奏」にする。
+function brassEns(b, sr, { freq, t0, dur, gain, vib = 5, scoop = 0.02, release = 0.18 }) {
+  const s0 = (t0 * sr) | 0;
+  const n = Math.min(((dur + release) * sr) | 0, b.length - s0);
+  if (n <= 0) return;
+  const dets = [-0.006, -0.002, 0.0025, 0.0065];
+  const phs = [0, 1.7, 3.1, 4.6];
+  for (let v = 0; v < dets.length; v++) {
+    let ph = phs[v];
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      const vibA = 0.005 * Math.min(1, Math.max(0, (t - 0.16) / 0.3)); // ビブラートは音の後半から
+      const f = freq * (1 + dets[v]) * (1 - scoop * Math.exp(-t / 0.035)) * (1 + vibA * Math.sin(TAU * vib * t + v));
+      ph += (TAU * f) / sr;
+      const saw = 2 * ((ph / TAU) % 1) - 1;
+      const att = Math.min(1, t / 0.025);
+      const swell = 1 + 0.12 * Math.min(1, t / 0.5); // 吹き伸ばしの膨らみ
+      const rel = t > dur ? Math.exp(-(t - dur) / (release * 0.3)) : 1;
+      b[s0 + i] += saw * gain * 0.25 * att * swell * rel;
+    }
+  }
+  // サブオクターブの正弦＝合奏の胴・量感
+  tone(b, sr, { type: "sine", freq: freq * 0.5, t0, dur: dur + release * 0.5, gain: gain * 0.3, attack: 0.03, decay: dur });
+}
+
+// 教会鐘：hum(0.5)・基音・短三度(1.183)・5度(1.506)・ノミナル(2)…の非整数比部分音。
+// 低い部分音ほど長く残り、微小デチューンのペアで「鐘のうねり」。頭にクラッパーの金属打点。
+function bell2(b, sr, { freq, t0, gain, dur = 1.8 }) {
+  const parts = [
+    [0.5, 0.5, 1.0], [1.0, 1.0, 0.75], [1.183, 0.32, 0.5], [1.506, 0.38, 0.4],
+    [2.0, 0.45, 0.28], [2.514, 0.22, 0.18], [3.011, 0.14, 0.12], [4.166, 0.08, 0.07],
+  ];
+  for (const [m, g, dkw] of parts) {
+    const dk = dur * dkw;
+    tone(b, sr, { type: "sine", freq: freq * m, t0, dur: Math.min(dk * 5, dur), gain: gain * g * 0.5, attack: 0.0015, decay: dk });
+    tone(b, sr, { type: "sine", freq: freq * m * 1.0022, t0, dur: Math.min(dk * 5, dur), gain: gain * g * 0.32, attack: 0.0015, decay: dk * 0.88 });
+  }
+  tone(b, sr, { type: "sine", freq: freq * 6.83, t0, dur: 0.03, gain: gain * 0.22, attack: 0.0004, decay: 0.008 }); // クラッパー
+}
+
+// ティンパニ1打：膜の非整数モード（1, 1.5, 1.74, 2.0, 2.24…）＋マレットの鈍い皮ノイズ。
+// 音程感は第2モード（1.5倍）が担う。
+function timpaniHit(b, sr, { freq, t0, gain, rng }) {
+  modesInto(b, sr, t0, [
+    [freq, gain * 0.55, 0.42], [freq * 1.504, gain * 0.3, 0.3], [freq * 1.742, gain * 0.17, 0.22],
+    [freq * 2.0, gain * 0.15, 0.18], [freq * 2.245, gain * 0.1, 0.14], [freq * 2.8, gain * 0.06, 0.1],
+  ], { attack: 0.002 });
+  noiseBurst(b, sr, { t0, dur: 0.03, gain: gain * 0.5, decay: 0.008, center: 320, Q: 0.9, rng });
+}
+
+// ティンパニロール：1打を毎秒 rate 回、タイミング・強さを人間的に揺らして連打（クレッシェンド可）。
+function timpaniRoll(b, sr, { freq, t0, dur, gain, rate = 18, cresc = true, rng }) {
+  const strokes = Math.floor(dur * rate);
+  for (let k = 0; k < strokes; k++) {
+    const tt = t0 + k / rate + rng() * 0.004;
+    const p = k / Math.max(1, strokes - 1);
+    timpaniHit(b, sr, { freq, t0: Math.max(0, tt), gain: gain * (cresc ? 0.3 + 0.7 * p : 1) * (0.85 + 0.15 * Math.abs(rng())), rng });
+  }
+}
+
+// シンバルクラッシュ：非整数比で密集する金属モード群＋広帯域シズル。高域から先に減衰し「シャーン」。
+function cymbal(b, sr, { t0, gain, dur = 1.6, rng }) {
+  for (let k = 0; k < 12; k++) {
+    const f = 2300 * Math.pow(1.19, k) * (1 + 0.04 * rng());
+    if (f > 14500) break;
+    const dk = Math.max(0.06, dur * (0.45 - 0.026 * k));
+    tone(b, sr, { type: "sine", freq: f, t0, dur: Math.min(dk * 4, dur), gain: gain * 0.05 * (1.1 - k * 0.05), attack: 0.001, decay: dk });
+  }
+  noiseBurst(b, sr, { t0, dur: Math.min(dur, 1.4), gain: gain * 0.8, decay: dur * 0.28, center: 6800, Q: 0.35, rng });
+  noiseBurst(b, sr, { t0, dur: Math.min(dur, 0.5), gain: gain * 0.5, decay: 0.1, center: 9500, Q: 0.5, rng });
+}
+
+// 弦楽パッド様：デチューン saw 束＋ゆっくり立ち上がり＋角を丸めた高域。和声の面を支える。
+function stringsPad(b, sr, { freq, t0, dur, gain, attack = 0.2, vib = 4.5 }) {
+  const s0 = (t0 * sr) | 0;
+  const n = Math.min((dur * sr) | 0, b.length - s0);
+  if (n <= 0) return;
+  const tmp = new Float32Array(n);
+  for (const det of [-0.005, -0.0015, 0.002, 0.0055]) {
+    let ph = det * 997; // 開始位相をばらす（合奏の非同期）
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      const f = freq * (1 + det) * (1 + 0.003 * Math.sin(TAU * vib * t + det * 800));
+      ph += (TAU * f) / sr;
+      tmp[i] += (2 * ((ph / TAU) % 1) - 1) * 0.22;
+    }
+  }
+  lowpass(tmp, Math.min(2400, freq * 6), sr);
+  for (let i = 0; i < n; i++) {
+    const t = i / sr;
+    const env = Math.min(1, t / attack) * Math.min(1, Math.max(0, (n / sr - t) / (0.35 * (n / sr))));
+    b[s0 + i] += tmp[i] * gain * env;
+  }
+}
+
+// 聖歌隊風パッド：デチューン saw 束を「あー」の母音フォルマント（約720/1090Hz）で整形。
+function choirPad(b, sr, { freq, t0, dur, gain, attack = 0.5 }) {
+  const s0 = (t0 * sr) | 0;
+  const n = Math.min((dur * sr) | 0, b.length - s0);
+  if (n <= 0) return;
+  const tmp = new Float32Array(n);
+  for (const det of [-0.007, -0.003, 0.003, 0.008]) {
+    let ph = det * 1013;
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      const f = freq * (1 + det) * (1 + 0.0035 * Math.sin(TAU * 4.2 * t + det * 500));
+      ph += (TAU * f) / sr;
+      tmp[i] += (2 * ((ph / TAU) % 1) - 1) * 0.25;
+    }
+  }
+  const f1 = tmp.slice(); bandpassBuf(f1, sr, 720, 2.2);
+  const f2 = tmp.slice(); bandpassBuf(f2, sr, 1090, 3);
+  lowpass(tmp, 900, sr); // 芯は柔らかく
+  for (let i = 0; i < n; i++) {
+    const t = i / sr;
+    const env = Math.min(1, t / attack) * Math.min(1, Math.max(0, (n / sr - t) / (0.4 * (n / sr))));
+    b[s0 + i] += (tmp[i] * 0.5 + f1[i] * 0.9 + f2[i] * 0.5) * gain * env;
+  }
+}
+
+// 撥弦（改良Karplus-Strong）：ピック位置コムで初期励振を整形し、弦内損失で自然減衰させる。
+// 倍音構成が実弦の比率で保たれるため、再生 rate を掛けても質感が破綻しない（上モノ素材向き）。
+function pluck(b, sr, { freq, t0 = 0, dur, gain, bright = 0.6, pickPos = 0.22, loss = 0.9965, rng }) {
+  const N = Math.max(2, Math.round(sr / freq));
+  const raw = new Float32Array(N);
+  for (let i = 0; i < N; i++) raw[i] = rng();
+  const pp = Math.max(1, Math.round(N * pickPos));
   const dl = new Float32Array(N);
-  for (let i = 0; i < N; i++) dl[i] = noise(); // 弦の初期励振
+  for (let i = 0; i < N; i++) dl[i] = raw[i] - 0.95 * raw[(i - pp + N) % N]; // ピック位置コム
+  let lp = 0;
+  for (let i = 0; i < N; i++) { lp += bright * (dl[i] - lp); dl[i] = lp; }   // 初期スペクトルの明るさ
+  const s0 = (t0 * sr) | 0;
+  const n = Math.min((dur * sr) | 0, b.length - s0);
   let idx = 0;
-  for (let i = 0; i < b.length; i++) {
+  for (let i = 0; i < n; i++) {
     const cur = dl[idx], nxt = dl[(idx + 1) % N];
-    dl[idx] = (cur + nxt) * 0.498; // 弦内のローパス減衰
-    b[i] = cur;
+    dl[idx] = (cur + nxt) * 0.5 * loss;
+    b[s0 + i] += cur * gain * Math.min(1, i / (0.0015 * sr)); // アタックの角だけ丸める
     idx = (idx + 1) % N;
   }
-  for (let i = 0; i < (0.002 * SR) | 0; i++) b[i] *= i / (0.002 * SR); // アタックを丸めて上品に
-  lowpass(b, 5200, SR);
-  console.log("✔", writeWav("flip_top_harp.wav", normalize(b, 0.7), SR));
 }
 
-// ===================== 終局音バリアント（#8・比較ビルド・追記ブロック） =====================
-// 既存の fanfare_win / fanfare_lose は変更せず、豪華化案を独立ファイルとして追加生成する。
-// 方向（CONTEXT.md「スポット演出」終局/完封・v1落第リスト5）：勝利の余韻に足る豪華さ。
-//   案B「ロイヤル」　　＝ ブラスの厚み（デチューン重ね＋低音土台）＋ベル対旋律＋深いリバーブ
-//   案C「オーケストラ」＝ ティンパニロール＋ブラスヒット連打＋シンバル様クラッシュ＋深いリバーブ
-// 完封（shutout）は gameover と同時発火で「重ねて」鳴る前提のレイヤー音
-// （単体で完結させず、勝利ファンファーレへの加算で豪華になるよう設計）。
-// バッファ長は案ごとに変えてある（E2E検証で再生音をAudioBufferの長さで識別するため）。
+// ===================== 着石音バリアント（issue #6・比較ビルド） =====================
+// 基音層（CONTEXT.md「基音層／上モノ層」）＝「重い石が響く盤に落ちる」質量感の複数案。
+// 現行 place.wav も案の一つ（既定）として残す。テーマ定義は src/theme_place.js。
+// 各案は再生長を変えてある（B=0.55s / C=0.32s / D=0.95s / E=0.70s）——検証スクリプト
+// （check-place-sound.mjs / check-variants.mjs）がバッファ長から案を同定するための識別子を兼ねる。
 
-// ブラス様の1音：saw のデチューン2本＋1オクターブ下＋サブ正弦で合奏の厚みを出す
-function brassTone(b, sr, { freq, t0, dur, gain, vib = 5 }) {
-  tone(b, sr, { type: "saw", freq, t0, dur, gain: gain * 0.55, vib, decay: dur * 0.85 });
-  tone(b, sr, { type: "saw", freq: freq * 1.006, t0, dur, gain: gain * 0.4, vib, decay: dur * 0.85 }); // デチューン＝うねり
-  tone(b, sr, { type: "saw", freq: freq * 0.5, t0, dur, gain: gain * 0.35, vib, decay: dur * 0.9 });   // 1オクターブ下＝土台
-  tone(b, sr, { type: "sine", freq: freq * 0.5, t0, dur, gain: gain * 0.3, decay: dur * 0.9 });        // サブ＝量感
-}
-// ベル様の1音：非整数次倍音の正弦を重ねる（教会鐘の鳴り）
-function bellTone(b, sr, { freq, t0, gain, dur = 1.2 }) {
-  [[1, 1.0], [2.0, 0.55], [2.92, 0.35], [4.21, 0.2], [5.4, 0.12]].forEach(([m, g]) =>
-    tone(b, sr, { type: "sine", freq: freq * m, t0, dur, gain: gain * g, attack: 0.002, decay: dur * 0.3 }));
-}
-// 別バッファで作った音（個別にローパス済み等）を主バッファへ加算する
-function mixInto(dst, src, gain = 1) {
-  const n = Math.min(dst.length, src.length);
-  for (let i = 0; i < n; i++) dst[i] += src[i] * gain;
-}
-
-// --- 案B ロイヤル：勝利（上昇アルペジオ→頂点の大和音＋ベル対旋律） ---
+// 案B 重打（ドスッ）：物理像＝質量のある石が厚い盤に「面」で着地する。
+// 高域を出さない鈍い接触＋142→68Hzへ沈み込む圧力波＋盤の胴鳴り（低次モード）が支える。
 {
-  const b = blank(3.2, SR), root = 392; // G4（既定案と同じ調＝世界観を揃える）
-  // 上昇アルペジオ（既定案の音形を踏襲しつつブラスの厚みで）
-  [0, 4, 7, 12].forEach((s, i) =>
-    brassTone(b, SR, { freq: semis(root, s), t0: i * 0.11, dur: 0.42, gain: 0.16 }));
-  // 頂点で大和音を伸ばす（G: 3rd・5th・オクターブを重ねる）
-  [12, 16, 19, 24].forEach((s) =>
-    brassTone(b, SR, { freq: semis(root, s), t0: 0.48, dur: 1.6, gain: 0.12, vib: 5.5 }));
-  // ベルの対旋律（和音の上できらめく）
-  [[19, 0.55], [16, 0.72], [12, 0.9], [24, 1.1]].forEach(([s, t0]) =>
-    bellTone(b, SR, { freq: semis(root, s + 12), t0, gain: 0.1, dur: 1.3 }));
-  lowpass(b, 3400, SR);
-  const wet = reverb(b, SR, { decay: 2.8, mix: 0.45 }); // 既定案（リバーブ無し）より深い残響＝余韻
-  console.log("✔", writeWav("fanfare_win_royal.wav", normalize(wet, 0.85), SR));
-}
-
-// --- 案B ロイヤル：敗北（下降短調を温かい層で・低い短三和音の余韻） ---
-{
-  const b = blank(2.6, SR), root = 392;
-  // 既定案と同じ下降音形を tri＋オクターブ下 sine の2層で重ねる
-  [0, -3, -7, -12].forEach((s, i) => {
-    const f = semis(root, s), t0 = i * 0.17;
-    tone(b, SR, { type: "tri", freq: f, t0, dur: 0.7, gain: 0.2, decay: 0.55 });
-    tone(b, SR, { type: "sine", freq: f * 0.5, t0, dur: 0.8, gain: 0.12, decay: 0.6 });
-  });
-  // 最後に低いGマイナーのパッドが残る（重い余韻・豪華だが沈む）
-  [-12, -9, -5].forEach((s) =>
-    tone(b, SR, { type: "tri", freq: semis(root, s), t0: 0.75, dur: 1.5, gain: 0.08, vib: 4, decay: 1.0 }));
-  lowpass(b, 2200, SR);
-  const wet = reverb(b, SR, { decay: 2.4, mix: 0.4 });
-  console.log("✔", writeWav("fanfare_lose_royal.wav", normalize(wet, 0.6), SR));
-}
-
-// --- 案B ロイヤル：完封レイヤー（上昇ベルカスケード＋高域のきらめき粒） ---
-{
-  const b = blank(3.0, SR), root = 784; // G5＝勝利ファンファーレの上に重なる音域
-  [0, 4, 7, 12, 16, 19, 24].forEach((s, i) =>
-    bellTone(b, SR, { freq: semis(root, s), t0: 0.3 + i * 0.09, gain: 0.12, dur: 1.4 }));
-  // きらめきの粒（高域の小さなベルを決定的な間隔で散らす）
-  for (let k = 0; k < 18; k++) {
-    const t0 = 0.4 + ((k * 0.073) % 1.2);
-    const f = semis(root * 2, [0, 4, 7, 12][k % 4]);
-    tone(b, SR, { type: "sine", freq: f, t0, dur: 0.5, gain: 0.04, attack: 0.002, decay: 0.12 });
+  const rng = makeRng(5001);
+  const b = blank(0.55, SR);
+  // 鈍い接触（低域寄りの帯域ノイズ＝「重さ」は高域の少なさで描く）＋表面の微細な擦れ
+  noiseBurst(b, SR, { t0: 0, dur: 0.03, gain: 1.0, decay: 0.007, center: 420, Q: 0.7, rng });
+  noiseBurst(b, SR, { t0: 0, dur: 0.012, gain: 0.3, decay: 0.003, center: 1700, Q: 1.0, rng });
+  // 沈み込む低音（142→68Hz・位相連続スウィープ）＝着地の「ドスッ」の芯
+  {
+    const sw = (0.18 * SR) | 0;
+    let ph = 0;
+    for (let i = 0; i < sw; i++) {
+      const t = i / SR, p = t / 0.18;
+      ph += (TAU * (142 - 74 * p * p)) / SR;
+      b[i] += Math.sin(ph) * 0.9 * Math.min(1, t / 0.005) * Math.exp(-t / 0.075);
+    }
   }
-  const wet = reverb(b, SR, { decay: 3.0, mix: 0.5 });
-  console.log("✔", writeWav("fanfare_shutout_royal.wav", normalize(wet, 0.55), SR));
+  // 盤の胴鳴り（低次モード・非整数比）：厚い盤が「ウン」と鳴って質量を受け止める
+  modesInto(b, SR, 0.008, [[96, 0.5, 0.15], [153, 0.3, 0.1], [227, 0.22, 0.07]], { attack: 0.006 });
+  tone(b, SR, { type: "sine", freq: 63, t0: 0.02, dur: 0.45, gain: 0.24, attack: 0.01, decay: 0.15 }); // 最低域の余韻
+  tone(b, SR, { type: "sine", freq: 680, t0: 0, dur: 0.04, gain: 0.16, attack: 0.0008, decay: 0.012 }); // 小型スピーカー用の芯
+  const wet = hallReverb(b, SR, { decay: 1.1, mix: 0.16, damp: 0.6 });
+  console.log("✔", writeWav("place_b.wav", normalize(fadeTail(wet, SR, 0.04), 0.97), SR));
 }
 
-// --- 案C オーケストラ：勝利（ティンパニロール→ブラスヒット連打→フィナーレ大和音） ---
+// 案C 硬質（カッ）：物理像＝硬い石が漆盤の張り詰めた面を「点」で打つ。
+// 鋭い広帯域スナップ（1ms未満の二重接触＝アタック内の微細構造）＋石の高次モード＋ほぼドライ。
 {
-  const b = blank(3.4, SR), root = 392;
-  // ティンパニロール（低域のみにローパスしてから合流）
-  const timp = blank(3.4, SR);
-  for (let i = 0; i < (0.5 * SR) | 0; i++) {
+  const rng = makeRng(5002);
+  const b = blank(0.32, SR);
+  noiseBurst(b, SR, { t0: 0, dur: 0.01, gain: 1.0, decay: 0.0016, center: 4300, Q: 0.8, rng });
+  noiseBurst(b, SR, { t0: 0.0012, dur: 0.008, gain: 0.5, decay: 0.0013, center: 6100, Q: 1.1, rng }); // 微小バウンドの2打目
+  modesInto(b, SR, 0, [[2960, 0.34, 0.008], [4430, 0.2, 0.006], [1176, 0.5, 0.015]]); // 石の鳴き（即減衰＝硬さ）
+  // 漆盤の締まった応答（短い中低域＝張り詰めた面。箱鳴りさせない）
+  tone(b, SR, { type: "sine", freq: 620, t0: 0, dur: 0.05, gain: 0.34, attack: 0.0008, decay: 0.016 });
+  tone(b, SR, { type: "sine", freq: 341, t0: 0.001, dur: 0.08, gain: 0.3, attack: 0.001, decay: 0.026 });
+  tone(b, SR, { type: "sine", freq: 152, t0: 0.006, dur: 0.12, gain: 0.16, attack: 0.003, decay: 0.04 });
+  const wet = hallReverb(b, SR, { decay: 0.5, mix: 0.07, damp: 0.65 }); // ドライ＝張り詰めた高級感
+  console.log("✔", writeWav("place_c.wav", normalize(fadeTail(wet, SR, 0.03), 0.95), SR));
+}
+
+// 案D 響盤（コォン）：物理像＝共鳴胴を持つ盤。打点の「コ」の後、盤の低次モード（非整数比の
+// 中低域ペア＝微小デチューンのうねり）が長く鳴り、ホール残響が余韻を引く。
+{
+  const rng = makeRng(5003);
+  const b = blank(0.95, SR);
+  noiseBurst(b, SR, { t0: 0, dur: 0.016, gain: 0.7, decay: 0.004, center: 1900, Q: 0.9, rng }); // 柔らかめの接触
+  tone(b, SR, { type: "sine", freq: 1430, t0: 0, dur: 0.04, gain: 0.22, attack: 0.0006, decay: 0.011 }); // 打点の「コ」
+  tone(b, SR, { type: "sine", freq: 840, t0: 0, dur: 0.07, gain: 0.4, attack: 0.0008, decay: 0.02 });
+  // 盤の共鳴モード（非整数比・ペアの微小デチューン＝生き物のようなうねりで「ォーン」）
+  for (const [f, g, dk] of [[218, 0.45, 0.22], [341, 0.26, 0.16], [497, 0.15, 0.11]]) {
+    tone(b, SR, { type: "sine", freq: f, t0: 0.005, dur: dk * 5, gain: g, attack: 0.004, decay: dk });
+    tone(b, SR, { type: "sine", freq: f * 1.0045, t0: 0.005, dur: dk * 5, gain: g * 0.55, attack: 0.004, decay: dk * 0.9 });
+  }
+  tone(b, SR, { type: "sine", freq: 109, t0: 0.012, dur: 0.55, gain: 0.24, attack: 0.006, decay: 0.16 }); // 床を支える低音
+  const wet = hallReverb(b, SR, { decay: 2.0, mix: 0.32, damp: 0.45, predelay: 0.012 });
+  console.log("✔", writeWav("place_d.wav", normalize(fadeTail(wet, SR, 0.06), 0.95), SR));
+}
+
+// 案E 打碁（パチィン・新案）：物理像＝本物の碁石打ち。指から放たれた蛤碁石が新榧盤を打つ快音。
+// 2〜4.5kHzの鋭いスナップ（二重接触）＋石の「鳴き」（高次モード）＋盤の響きの尾＋和室程度の間。
+{
+  const rng = makeRng(5004);
+  const b = blank(0.70, SR);
+  // ①スナップ＝鋭い破裂（サブms アタック・微小バウンドの二重接触）
+  noiseBurst(b, SR, { t0: 0, dur: 0.012, gain: 1.0, decay: 0.002, center: 3300, Q: 0.9, rng });
+  noiseBurst(b, SR, { t0: 0.0008, dur: 0.008, gain: 0.55, decay: 0.0015, center: 4500, Q: 1.2, rng });
+  // ②石の鳴き（蛤碁石の高いモード・非整数比。打った瞬間だけ「ピン」と鳴く）
+  modesInto(b, SR, 0, [[2170, 0.5, 0.016], [3230, 0.34, 0.011], [4480, 0.18, 0.008]]);
+  // ③打点の芯（「チ」を太くする中域）
+  tone(b, SR, { type: "sine", freq: 1050, t0: 0, dur: 0.05, gain: 0.42, attack: 0.0005, decay: 0.016 });
+  // ④新榧盤の胴鳴り（響きの尾＝「音が残る」満足感。低次モードが0.1〜0.15秒級で消える）
+  modesInto(b, SR, 0.004, [[242, 0.4, 0.12], [365, 0.22, 0.085], [124, 0.26, 0.15]], { attack: 0.003 });
+  const wet = hallReverb(b, SR, { decay: 1.3, mix: 0.18, damp: 0.5 }); // 和室の「間」程度の残響
+  console.log("✔", writeWav("place_e.wav", normalize(fadeTail(wet, SR, 0.05), 0.96), SR));
+}
+
+// ===================== めくり音バリアント（issue #7・基音層/上モノ層） =====================
+// 基音層＝flip_land の質感違い（石/硝子/漆）、上モノ層＝連鎖エスカレーション演出
+// （キラリ/燃焼/ハープ/チェレスタ）。テーマ定義は src/theme_flip.js、再生は src/audio.js。
+// 再生側で rate（ピッチ上昇）が掛かる前提のため、上モノの最高部分音は約3〜4kHzに抑える
+// （rate×5 でもナイキスト内に収める）。基音は倍音構成そのものが材質なので rate 耐性が高い。
+
+// 基音（石）：物理像＝硬質な石どうしの点接触。二重接触（0.9msの微小バウンド）＋
+// 石の固有モード（非整数比・速い減衰＝小さく硬い物体）＋箱鳴りしない締まったボディ。
+{
+  const rng = makeRng(6001);
+  const b = blank(0.11, SR);
+  noiseBurst(b, SR, { t0: 0, dur: 0.012, gain: 0.9, decay: 0.0022, center: 3400, Q: 1.1, rng });
+  noiseBurst(b, SR, { t0: 0.0009, dur: 0.01, gain: 0.45, decay: 0.0018, center: 4600, Q: 1.4, rng });
+  modesInto(b, SR, 0, [[1180, 0.55, 0.016], [1721, 0.38, 0.012], [2613, 0.26, 0.009], [3477, 0.14, 0.007]]);
+  tone(b, SR, { type: "sine", freq: 420, t0: 0, dur: 0.07, gain: 0.4, attack: 0.0008, decay: 0.022 });
+  tone(b, SR, { type: "sine", freq: 236, t0: 0, dur: 0.05, gain: 0.2, attack: 0.001, decay: 0.014 });
+  console.log("✔", writeWav("flip_land_stone.wav", normalize(fadeTail(b, SR, 0.01), 0.85), SR));
+}
+
+// 基音（硝子）：物理像＝薄い硝子円盤の縁を弾く。円盤モード（1 : 2.32 : 4.25）が
+// 微小デチューンのペアで澄んだうねりを作り、爪先の極小チックが立ち上がりを描く。
+{
+  const rng = makeRng(6002);
+  const b = blank(0.16, SR);
+  noiseBurst(b, SR, { t0: 0, dur: 0.006, gain: 0.35, decay: 0.0012, center: 6200, Q: 1.6, rng });
+  for (const [m, g, dk] of [[1, 0.55, 0.055], [2.32, 0.3, 0.034], [4.25, 0.12, 0.018]]) {
+    tone(b, SR, { type: "sine", freq: 1560 * m, t0: 0, dur: dk * 5, gain: g, attack: 0.0006, decay: dk });
+    tone(b, SR, { type: "sine", freq: 1560 * m * 1.004, t0: 0, dur: dk * 5, gain: g * 0.6, attack: 0.0006, decay: dk * 0.85 });
+  }
+  tone(b, SR, { type: "sine", freq: 660, t0: 0, dur: 0.06, gain: 0.16, attack: 0.001, decay: 0.02 }); // 触感の下支え
+  console.log("✔", writeWav("flip_land_glass.wav", normalize(fadeTail(b, SR, 0.015), 0.8), SR));
+}
+
+// 基音（漆・新案）：物理像＝漆塗りの駒が漆盤に着く「艶のあるコッ」。樹脂の塗膜が高域を
+// すぐ殺すので、鈍いタップ＋中域モード（速い減衰）＋温かい木のボディで「艶と重さ」を出す。
+{
+  const rng = makeRng(6003);
+  const b = blank(0.14, SR);
+  noiseBurst(b, SR, { t0: 0, dur: 0.014, gain: 0.7, decay: 0.0035, center: 1500, Q: 0.8, rng }); // 樹脂面の鈍いタップ
+  modesInto(b, SR, 0, [[637, 0.6, 0.024], [988, 0.42, 0.018], [1493, 0.22, 0.012], [2205, 0.1, 0.008]]);
+  tone(b, SR, { type: "sine", freq: 312, t0: 0, dur: 0.09, gain: 0.45, attack: 0.001, decay: 0.03 }); // 温かい木のボディ
+  tone(b, SR, { type: "sine", freq: 178, t0: 0.003, dur: 0.1, gain: 0.22, attack: 0.002, decay: 0.035 });
+  console.log("✔", writeWav("flip_land_lacquer.wav", normalize(fadeTail(b, SR, 0.012), 0.82), SR));
+}
+
+// 上モノ（キラリ）：物理像＝小さな鈴の先端をかすめる「キラッ」。非整数比3部分音の
+// デチューンペア（きらめきのうねり）＋12ms遅れの二段目の光（アタック内の微細構造）。
+{
+  const rng = makeRng(7001);
+  const b = blank(0.22, SR);
+  for (const [f, g, dk] of [[1244, 0.55, 0.075], [1867, 0.34, 0.055], [3110, 0.42, 0.06]]) {
+    tone(b, SR, { type: "sine", freq: f, t0: 0, dur: 0.2, gain: g, attack: 0.0008, decay: dk });
+    tone(b, SR, { type: "sine", freq: f * 1.006, t0: 0, dur: 0.2, gain: g * 0.55, attack: 0.0008, decay: dk * 0.8 });
+  }
+  tone(b, SR, { type: "sine", freq: 2489, t0: 0.012, dur: 0.1, gain: 0.2, attack: 0.004, decay: 0.03 }); // 二段目の瞬き
+  noiseBurst(b, SR, { t0: 0, dur: 0.02, gain: 0.28, decay: 0.004, center: 3800, Q: 1.2, rng }); // 粒
+  console.log("✔", writeWav("flip_top_spark.wav", normalize(fadeTail(b, SR, 0.02), 0.6), SR));
+}
+
+// 上モノ（燃焼）：物理像＝点火の圧力波「ボッ」＋乱流の炎（帯域ノイズ×26Hzのゆらぎ×
+// 10ms単位の乱流の息づかい）＋薪の爆ぜ（クラックル数発）。
+{
+  const rng = makeRng(7002);
+  const b = blank(0.35, SR);
+  tone(b, SR, { type: "sine", freq: 92, t0: 0, dur: 0.2, gain: 0.5, attack: 0.004, decay: 0.06 }); // 点火の圧力波
+  tone(b, SR, { type: "sine", freq: 141, t0: 0, dur: 0.12, gain: 0.25, attack: 0.003, decay: 0.04 });
+  const tmp = new Float32Array(b.length);
+  let sway = 1;
+  for (let i = 0; i < tmp.length; i++) {
     const t = i / SR;
-    timp[i] += noise() * 0.6 * (0.4 + 0.6 * (t / 0.5)) * (0.6 + 0.4 * Math.sin(TAU * 16 * t)); // クレッシェンド
+    if (i % 441 === 0) sway = 0.7 + 0.3 * rng(); // 10msごとに乱流の強さが揺れる
+    tmp[i] = rng() * Math.exp(-t / 0.13) * (0.55 + 0.45 * Math.sin(TAU * 26 * t)) * sway;
   }
-  tone(timp, SR, { type: "sine", freq: 98, t0: 0, dur: 0.6, gain: 0.5, decay: 0.3 }); // G2の芯
-  // 各ヒットにもティンパニのアクセント
-  [0.5, 0.78, 1.06].forEach((t0) =>
-    tone(timp, SR, { type: "sine", freq: 98, t0, dur: 0.3, gain: 0.45, attack: 0.002, decay: 0.12 }));
-  lowpass(timp, 280, SR);
-  mixInto(b, timp, 1.1);
-  // ブラスヒットの和音連打（短い2発→フィナーレの大和音）
-  const hit = (t0, dur, gain) =>
-    [0, 4, 7, 12].forEach((s) => brassTone(b, SR, { freq: semis(root, s), t0, dur, gain }));
-  hit(0.5, 0.22, 0.15);
-  hit(0.78, 0.22, 0.15);
-  [0, 4, 7, 12, 16, 19].forEach((s) =>
-    brassTone(b, SR, { freq: semis(root, s), t0: 1.06, dur: 1.8, gain: 0.11, vib: 5.5 }));
-  // フィナーレの上できらめくベル（シンバルの代わりの高域の華）
-  bellTone(b, SR, { freq: semis(root, 24), t0: 1.06, gain: 0.09, dur: 1.5 });
-  bellTone(b, SR, { freq: semis(root, 31), t0: 1.25, gain: 0.06, dur: 1.3 });
-  lowpass(b, 3600, SR);
-  const wet = reverb(b, SR, { decay: 3.0, mix: 0.5 });
-  console.log("✔", writeWav("fanfare_win_orch.wav", normalize(wet, 0.9), SR));
+  bandpassBuf(tmp, SR, 640, 0.55);
+  mixAt(b, tmp, 0, 1.6);
+  for (const [tt, g] of [[0.05, 0.5], [0.11, 0.35], [0.16, 0.45], [0.24, 0.3]]) {
+    noiseBurst(b, SR, { t0: tt, dur: 0.008, gain: g, decay: 0.0015, center: 2400, Q: 1.2, rng }); // 爆ぜ
+  }
+  console.log("✔", writeWav("flip_top_flame.wav", normalize(fadeTail(b, SR, 0.03), 0.6), SR));
 }
 
-// --- 案C オーケストラ：敗北（低いティンパニの一撃＋暗い弦パッド様の下降） ---
+// 上モノ（ハープ）：改良Karplus-Strong（ピック位置コム＋明るさ整形）にオクターブ上の
+// 薄い共鳴弦と響板の低次共鳴を重ねる。rate でペンタトニックを駆け上がる素材。
 {
+  const rng = makeRng(7003);
+  const b = blank(0.6, SR);
+  pluck(b, SR, { freq: 523.25, dur: 0.6, gain: 0.9, bright: 0.65, pickPos: 0.24, rng });   // C5 主弦
+  pluck(b, SR, { freq: 1046.5, dur: 0.45, gain: 0.18, bright: 0.5, pickPos: 0.3, rng });   // 共鳴弦（オクターブ上）
+  const body = b.slice(); bandpassBuf(body, SR, 210, 1.4); mixAt(b, body, 0, 0.9);          // 響板の胴
+  const body2 = b.slice(); bandpassBuf(body2, SR, 430, 1.8); mixAt(b, body2, 0, 0.4);
+  lowpass(b, 6000, SR);
+  console.log("✔", writeWav("flip_top_harp.wav", normalize(fadeTail(b, SR, 0.05), 0.7), SR));
+}
+
+// 上モノ（チェレスタ・新案）：物理像＝フェルトハンマーが金属音板を打つ。基音（長く澄む）＋
+// 特徴の4倍部分音（2オクターブ上が短く光る）＋箱の共鳴。丸い打撃で「星屑」の質感。
+{
+  const rng = makeRng(7004);
+  const b = blank(0.45, SR);
+  noiseBurst(b, SR, { t0: 0, dur: 0.012, gain: 0.32, decay: 0.003, center: 1300, Q: 0.9, rng }); // フェルトの「トッ」
+  tone(b, SR, { type: "sine", freq: 1046.5, t0: 0, dur: 0.42, gain: 0.6, attack: 0.0015, decay: 0.13 });  // C6 基音
+  tone(b, SR, { type: "sine", freq: 1046.5 * 1.003, t0: 0, dur: 0.42, gain: 0.3, attack: 0.0015, decay: 0.11 });
+  tone(b, SR, { type: "sine", freq: 4186, t0: 0, dur: 0.12, gain: 0.22, attack: 0.001, decay: 0.028 });   // 4倍部分音
+  tone(b, SR, { type: "sine", freq: 2637, t0: 0, dur: 0.2, gain: 0.1, attack: 0.001, decay: 0.05 });      // 箱の色
+  console.log("✔", writeWav("flip_top_celesta.wav", normalize(fadeTail(b, SR, 0.03), 0.65), SR));
+}
+
+// ===================== 終局音バリアント（#8・比較ビルド） =====================
+// 既存の fanfare_win / fanfare_lose（現行＝既定）は変更せず、豪華化案を独立ファイルで生成する。
+// 全案共通の設計：和声進行で「解決」させる（IV→V→I 等）・合奏デチューン・ホール残響の尾。
+// 完封（shutout）は gameover と同時発火で「重ねて」鳴るレイヤー音（勝利への加算で豪華になる）。
+// バッファ長は案ごとに変えてある（E2E検証がバッファ長で識別する）：
+//   royal 3.2/2.6/3.0、orchestra 3.4/2.8/3.1、cathedral 3.7/2.5/3.3（win/lose/shutout）。
+
+// --- 案B ロイヤル：勝利（IV→V→I のブラスファンファーレ＋解決後のベル対旋律） ---
+// 物理像＝宮廷の金管隊。C→D→G と力強く解決し、頂点の G 和音が膨らんで伸びる。
+// その上で D6→B5→G5→D6 のベルが煌めき、ホールの残響に溶ける。
+{
+  const rng = makeRng(8001);
+  const b = blank(3.2, SR), root = 392; // G4（既定案と同じ調＝世界観を揃える）
+  const chord = (semiList, t0, dur, gain) =>
+    semiList.forEach((s) => brassEns(b, SR, { freq: semis(root, s), t0, dur, gain }));
+  chord([-7, -3, 0], 0.0, 0.24, 0.14);        // IV（C: C4 E4 G4）
+  chord([-5, -1, 2], 0.3, 0.26, 0.15);        // V（D: D4 F#4 A4）
+  chord([-12, 0, 4, 7, 12], 0.62, 1.5, 0.15); // I（G: G3〜G5 の厚いボイシング）
+  tone(b, SR, { type: "sine", freq: semis(root, -24), t0: 0.62, dur: 2.0, gain: 0.3, attack: 0.02, decay: 1.1 }); // G2 の土台
+  for (const tt of [0, 0.3, 0.62]) noiseBurst(b, SR, { t0: tt, dur: 0.03, gain: 0.18, decay: 0.01, center: 1600, Q: 0.7, rng }); // タンギングの息
+  [[19, 0.9], [16, 1.08], [12, 1.28], [24, 1.52]].forEach(([s, t0]) =>
+    bell2(b, SR, { freq: semis(root, s), t0, gain: 0.1, dur: 1.3 })); // ベル対旋律
+  lowpass(b, 3200, SR);
+  const wet = hallReverb(b, SR, { decay: 2.6, mix: 0.38, damp: 0.4, predelay: 0.02 });
+  console.log("✔", writeWav("fanfare_win_royal.wav", normalize(fadeTail(wet, SR, 0.2), 0.88), SR));
+}
+
+// --- 案B ロイヤル：敗北（ホルンの沈降＋Gm7 パッドの余韻） ---
+// 物理像＝温かいホルン隊が G4→D4→B♭3→G3 と沈み、底で Gm7 の弦が静かに膨らんで消える。
+// 暗いが汚くない「威厳ある敗北」。
+{
+  const rng = makeRng(8002);
+  const b = blank(2.6, SR), root = 392;
+  [[0, 0.0], [-5, 0.3], [-9, 0.62], [-12, 0.95]].forEach(([s, t0], i) =>
+    brassEns(b, SR, { freq: semis(root, s), t0, dur: 0.5 + i * 0.12, gain: 0.13, vib: 4, scoop: 0.012 }));
+  [-12, -9, -5, -2].forEach((s) =>
+    stringsPad(b, SR, { freq: semis(root, s), t0: 1.05, dur: 1.4, gain: 0.05, attack: 0.35 })); // Gm7 の余韻
+  tone(b, SR, { type: "sine", freq: semis(root, -24), t0: 0.95, dur: 1.5, gain: 0.22, attack: 0.05, decay: 0.9 });
+  noiseBurst(b, SR, { t0: 0, dur: 0.025, gain: 0.1, decay: 0.01, center: 1200, Q: 0.8, rng }); // 息の立ち上がり
+  lowpass(b, 2000, SR);
+  const wet = hallReverb(b, SR, { decay: 2.2, mix: 0.35, damp: 0.5 });
+  console.log("✔", writeWav("fanfare_lose_royal.wav", normalize(fadeTail(wet, SR, 0.25), 0.58), SR));
+}
+
+// --- 案B ロイヤル：完封レイヤー（鐘のカスケード＝戴冠） ---
+// 勝利ファンファーレの上の音域（G5起点）で G 長のアルペジオを鐘が駆け上がり、
+// 頂点の後にチェレスタ様の粒と光のパッドが漂う。単体で完結させず「加算で豪華」。
+{
+  const b = blank(3.0, SR), root = 784; // G5
+  [0, 4, 7, 12, 16, 19, 24].forEach((s, i) =>
+    bell2(b, SR, { freq: semis(root, s), t0: 0.28 + i * 0.11, gain: 0.11, dur: 1.5 }));
+  for (let k = 0; k < 14; k++) { // 頂点の後のきらめきの粒（決定的な間隔）
+    const t0 = 1.15 + k * 0.082;
+    const f = semis(root * 2, [0, 4, 7, 12][k % 4]);
+    tone(b, SR, { type: "sine", freq: f, t0, dur: 0.4, gain: 0.035 * (1 - k * 0.05), attack: 0.001, decay: 0.09 });
+  }
+  stringsPad(b, SR, { freq: semis(root, 12), t0: 0.5, dur: 2.0, gain: 0.03, attack: 0.6 }); // 光のパッド
+  const wet = hallReverb(b, SR, { decay: 3.0, mix: 0.45, damp: 0.35, predelay: 0.03 });
+  console.log("✔", writeWav("fanfare_shutout_royal.wav", normalize(fadeTail(wet, SR, 0.2), 0.55), SR));
+}
+
+// --- 案C オーケストラ：勝利（ティンパニロール→IV・Vの全奏打撃→Iのフィナーレ＋シンバル） ---
+// 物理像＝オーケストラの終止。G2ティンパニのクレッシェンドから C→D の tutti 打撃を経て、
+// G の全奏（低弦土台＋ブラス厚積み）にシンバルクラッシュと高いベルが重なる。
+{
+  const rng = makeRng(8004);
+  const b = blank(3.4, SR), root = 392;
+  timpaniRoll(b, SR, { freq: 98, t0: 0, dur: 0.55, gain: 0.5, rate: 19, rng });
+  const hit = (semiList, t0, dur, gain) => {
+    semiList.forEach((s) => brassEns(b, SR, { freq: semis(root, s), t0, dur, gain }));
+    timpaniHit(b, SR, { freq: 98, t0, gain: 0.55, rng });
+  };
+  hit([-19, -7, -3, 0, 5], 0.55, 0.24, 0.13); // IV（C: C3 C4 E4 G4 C5）
+  hit([-17, -5, -1, 2, 7], 0.92, 0.26, 0.13); // V（D: D3 D4 F#4 A4 D5）
+  [-24, -12, 0, 4, 7, 12, 16, 19].forEach((s, i) =>
+    brassEns(b, SR, { freq: semis(root, s), t0: 1.3, dur: 1.6, gain: i < 2 ? 0.11 : 0.09, vib: 5.5 })); // I 全奏
+  timpaniHit(b, SR, { freq: 98, t0: 1.3, gain: 0.8, rng });
+  timpaniRoll(b, SR, { freq: 98, t0: 1.45, dur: 0.8, gain: 0.3, rate: 17, cresc: false, rng }); // フィナーレ下のロール
+  cymbal(b, SR, { t0: 1.3, gain: 0.7, dur: 1.7, rng });
+  bell2(b, SR, { freq: semis(root, 24), t0: 1.3, gain: 0.08, dur: 1.6 });
+  lowpass(b, 3800, SR);
+  const wet = hallReverb(b, SR, { decay: 2.8, mix: 0.4, damp: 0.4, predelay: 0.02 });
+  console.log("✔", writeWav("fanfare_win_orch.wav", normalize(fadeTail(wet, SR, 0.25), 0.9), SR));
+}
+
+// --- 案C オーケストラ：敗北（ティンパニの沈む一撃＋弦のラメントバス） ---
+// 物理像＝低い D のティンパニが沈み、弦が G→F→E♭→D（嘆きの下降）をなぞって
+// 低い開離 Gm で閉じる。クラシックの葬送の常套を短く。
+{
+  const rng = makeRng(8005);
   const b = blank(2.8, SR), root = 392;
-  const timp = blank(2.8, SR);
-  for (let i = 0; i < (0.4 * SR) | 0; i++) { const t = i / SR; timp[i] += noise() * 0.8 * Math.exp(-t / 0.13); }
-  tone(timp, SR, { type: "sine", freq: 73.4, t0: 0, dur: 0.8, gain: 0.7, decay: 0.35 }); // D2の沈む一撃
-  lowpass(timp, 240, SR);
-  mixInto(b, timp, 1.0);
-  // 既定案と同じ下降音形を弦パッド様（デチューンtri＋オクターブ下）に厚く
-  [0, -3, -7, -12].forEach((s, i) => {
-    const f = semis(root, s), t0 = 0.15 + i * 0.2;
-    tone(b, SR, { type: "tri", freq: f, t0, dur: 0.8, gain: 0.16, vib: 4, decay: 0.6 });
-    tone(b, SR, { type: "tri", freq: f * 1.005, t0, dur: 0.8, gain: 0.1, vib: 4, decay: 0.6 });
-    tone(b, SR, { type: "sine", freq: f * 0.5, t0, dur: 0.9, gain: 0.1, decay: 0.7 });
+  timpaniHit(b, SR, { freq: 73.4, t0: 0, gain: 0.85, rng }); // D2 の沈む一撃
+  [[0, 0.12], [-2, 0.44], [-4, 0.78], [-5, 1.12]].forEach(([s, t0], i) => {
+    stringsPad(b, SR, { freq: semis(root, s), t0, dur: 0.6 + i * 0.15, gain: 0.09, attack: 0.06 });
+    stringsPad(b, SR, { freq: semis(root, s - 12), t0, dur: 0.6 + i * 0.15, gain: 0.05, attack: 0.06 });
   });
-  // 暗いGマイナーの余韻
-  [-12, -9, -5].forEach((s) =>
-    tone(b, SR, { type: "tri", freq: semis(root, s), t0: 1.0, dur: 1.5, gain: 0.07, vib: 3.5, decay: 1.1 }));
-  lowpass(b, 1800, SR);
-  const wet = reverb(b, SR, { decay: 2.6, mix: 0.42 });
-  console.log("✔", writeWav("fanfare_lose_orch.wav", normalize(wet, 0.6), SR));
+  [-24, -12, -9, -5].forEach((s) => stringsPad(b, SR, { freq: semis(root, s), t0: 1.5, dur: 1.2, gain: 0.06, attack: 0.3 })); // 終止 Gm
+  timpaniHit(b, SR, { freq: 73.4, t0: 1.5, gain: 0.4, rng });
+  lowpass(b, 1700, SR);
+  const wet = hallReverb(b, SR, { decay: 2.4, mix: 0.38, damp: 0.5 });
+  console.log("✔", writeWav("fanfare_lose_orch.wav", normalize(fadeTail(wet, SR, 0.2), 0.58), SR));
 }
 
-// --- 案C オーケストラ：完封レイヤー（スネアロール→上昇スウィープ→クラッシュ） ---
+// --- 案C オーケストラ：完封レイヤー（スネアロール→駆け上がり→クラッシュ） ---
+// 物理像＝戴冠の緊張。スナッピーの帯域ノイズがクレッシェンドし、ブラスのグリッサンドが
+// 1オクターブ駆け上がって、頂点でシンバル＋ティンパニ強打＋高いベルが弾ける。
 {
+  const rng = makeRng(8006);
   const b = blank(3.1, SR);
-  // スネアロール（クレッシェンド・中域までにローパス）
-  const roll = blank(3.1, SR);
-  for (let i = 0; i < (0.9 * SR) | 0; i++) {
-    const t = i / SR, p = t / 0.9;
-    roll[i] += noise() * 0.4 * p * (0.5 + 0.5 * Math.sin(TAU * 24 * t));
+  const roll = new Float32Array(b.length);
+  for (let i = 0; i < (0.85 * SR) | 0; i++) {
+    const t = i / SR, p = t / 0.85;
+    roll[i] = rng() * p * (0.45 + 0.55 * Math.sqrt(Math.abs(Math.sin(TAU * 16 * t)))); // ロールの粒
   }
-  lowpass(roll, 4000, SR);
-  mixInto(b, roll, 0.8);
-  // 上昇スウィープ（頂点へ向かう期待感）
-  for (let i = 0; i < (0.9 * SR) | 0; i++) {
-    const t = i / SR, p = t / 0.9;
-    b[i] += Math.sin(TAU * (600 + 2400 * p * p) * t) * 0.12 * p;
+  bandpassBuf(roll, SR, 2500, 0.5);
+  mixAt(b, roll, 0, 0.9);
+  tone(b, SR, { type: "sine", freq: 195, t0: 0.55, dur: 0.3, gain: 0.12, attack: 0.1, decay: 0.2 }); // 胴の唸り
+  {
+    const sweep = new Float32Array((0.85 * SR) | 0);
+    let ph = 0;
+    for (let i = 0; i < sweep.length; i++) {
+      const t = i / SR, p = t / 0.85;
+      ph += (TAU * 392 * Math.pow(2, p)) / SR; // 1オクターブのグリッサンド
+      sweep[i] = (2 * ((ph / TAU) % 1) - 1) * 0.35 * p;
+    }
+    lowpass(sweep, 2600, SR);
+    mixAt(b, sweep, 0, 1);
   }
-  // 頂点のクラッシュ（ノイズ＋金属リングの余韻）
-  for (let i = (0.9 * SR) | 0; i < (2.2 * SR) | 0; i++) {
-    const t = (i - 0.9 * SR) / SR;
-    b[i] += noise() * 0.22 * Math.exp(-t / 0.5);
-  }
-  [3100, 4150, 5300, 6500].forEach((f, k) =>
-    tone(b, SR, { type: "sine", freq: f, t0: 0.9, dur: 1.6, gain: 0.1 / (1 + k * 0.35), attack: 0.002, decay: 0.5 }));
-  const wet = reverb(b, SR, { decay: 2.8, mix: 0.45 });
-  console.log("✔", writeWav("fanfare_shutout_orch.wav", normalize(wet, 0.6), SR));
+  cymbal(b, SR, { t0: 0.85, gain: 0.9, dur: 1.9, rng });
+  timpaniHit(b, SR, { freq: 98, t0: 0.85, gain: 0.7, rng });
+  bell2(b, SR, { freq: 1568, t0: 0.9, gain: 0.09, dur: 1.5 }); // G6
+  const wet = hallReverb(b, SR, { decay: 2.6, mix: 0.4, damp: 0.38 });
+  console.log("✔", writeWav("fanfare_shutout_orch.wav", normalize(fadeTail(wet, SR, 0.2), 0.58), SR));
+}
+
+// --- 案D 大聖堂（新案）：勝利（カリヨン＋聖歌隊のアーメン終止） ---
+// 物理像＝大聖堂の鐘楼。聖歌隊が IV（C）→I（G）のプラガル終止（アーメン）で下支えし、
+// その上を G 長のカリヨンが低い鐘から順に撞き上がる。石造の長い残響。
+{
+  const b = blank(3.7, SR), root = 392;
+  choirPad(b, SR, { freq: semis(root, -7), t0: 0.0, dur: 1.2, gain: 0.16, attack: 0.4 }); // C4（IV）
+  choirPad(b, SR, { freq: semis(root, -3), t0: 0.0, dur: 1.2, gain: 0.12, attack: 0.4 }); // E4
+  choirPad(b, SR, { freq: semis(root, 0), t0: 1.0, dur: 2.2, gain: 0.16, attack: 0.5 });  // G4（I）
+  choirPad(b, SR, { freq: semis(root, 4), t0: 1.0, dur: 2.2, gain: 0.12, attack: 0.5 });  // B4
+  choirPad(b, SR, { freq: semis(root, -12), t0: 1.0, dur: 2.2, gain: 0.14, attack: 0.5 }); // G3
+  [[0, 0.1], [4, 0.42], [7, 0.74], [12, 1.06], [19, 1.44], [24, 1.85]].forEach(([s, t0]) =>
+    bell2(b, SR, { freq: semis(root, s), t0, gain: 0.14, dur: 1.8 })); // カリヨン（低→高）
+  const wet = hallReverb(b, SR, { decay: 3.6, mix: 0.48, damp: 0.3, predelay: 0.035 });
+  console.log("✔", writeWav("fanfare_win_cath.wav", normalize(fadeTail(wet, SR, 0.35), 0.85), SR));
+}
+
+// --- 案D 大聖堂：敗北（弔鐘ふた撞き＋暗い聖歌） ---
+// 物理像＝低い G3 の鐘がふた撞き。下で Gm の聖歌が薄く漂い、石の残響に消える。
+{
+  const b = blank(2.5, SR), root = 392;
+  bell2(b, SR, { freq: semis(root, -12), t0: 0.0, gain: 0.2, dur: 1.8 });
+  bell2(b, SR, { freq: semis(root, -12), t0: 0.9, gain: 0.16, dur: 1.5 });
+  choirPad(b, SR, { freq: semis(root, -12), t0: 0.15, dur: 1.9, gain: 0.09, attack: 0.6 }); // G3
+  choirPad(b, SR, { freq: semis(root, -9), t0: 0.15, dur: 1.9, gain: 0.07, attack: 0.6 });  // B♭3
+  choirPad(b, SR, { freq: semis(root, -5), t0: 0.15, dur: 1.9, gain: 0.06, attack: 0.6 });  // D4
+  lowpass(b, 2400, SR);
+  const wet = hallReverb(b, SR, { decay: 3.2, mix: 0.45, damp: 0.4, predelay: 0.03 });
+  console.log("✔", writeWav("fanfare_lose_cath.wav", normalize(fadeTail(wet, SR, 0.3), 0.55), SR));
+}
+
+// --- 案D 大聖堂：完封レイヤー（フルピール＝全鐘乱打） ---
+// 物理像＝祝祭の鐘乱打。高い鐘群（G5起点）が速い輪唱で駆け上がり、頂点に光のクラスタが残る。
+{
+  const b = blank(3.3, SR), root = 784; // G5
+  [0, 4, 7, 12, 7, 12, 16, 19, 16, 19, 24].forEach((s, i) =>
+    bell2(b, SR, { freq: semis(root, s), t0: 0.2 + i * 0.13, gain: 0.1, dur: 1.2 }));
+  [24, 28, 31].forEach((s) =>
+    tone(b, SR, { type: "sine", freq: semis(root, s), t0: 1.6, dur: 1.4, gain: 0.05, attack: 0.4, decay: 0.9, vib: 5 })); // 光のクラスタ
+  const wet = hallReverb(b, SR, { decay: 3.4, mix: 0.5, damp: 0.3, predelay: 0.03 });
+  console.log("✔", writeWav("fanfare_shutout_cath.wav", normalize(fadeTail(wet, SR, 0.3), 0.55), SR));
 }
 
 console.log("→ 出力先:", OUT);
-
-// ===================== 着石音バリアント（比較ビルド・issue #6） =====================
-// 基音層（CONTEXT.md「基音層／上モノ層」）＝「重い石が響く盤に落ちる」質量感の複数案。
-// 現行 place.wav も案の一つ（既定）として残す。テーマ定義は src/theme_place.js。
-// 注意：noise() は非決定的なので、本スクリプトの全再実行は既存WAVのバイト列も変える。
-// 選定前に既存音を変えないため、生成後は新規3ファイル以外を git で復元すること。
-// 各案は再生長を変えてある（B=0.55s / C=0.32s / D=0.95s）——検証スクリプトが
-// CDP発音カウントでバッファ長から案を同定するための識別子を兼ねる。
-
-// 案B 重打（ドスッ）：質量極振り。柔らかい接触＋150→85Hzへ沈み込む低音の芯。
-{
-  const b = blank(0.55, SR);
-  // 柔らかい接触ノイズ（高域を強く削る＝鋭さよりも重さを出す）
-  for (let i = 0; i < b.length; i++) { const t = i / SR; b[i] += noise() * 0.7 * Math.exp(-t / 0.008); }
-  lowpass(b, 2200, SR);
-  // 沈み込む低音（150→85Hzのピッチ落下＝着地の沈み。位相連続の手書きスウィープ）
-  const sw = (0.16 * SR) | 0;
-  let ph = 0;
-  for (let i = 0; i < sw; i++) {
-    const t = i / SR, p = t / 0.16;
-    ph += (TAU * (150 - 65 * p)) / SR;
-    b[i] += Math.sin(ph) * 0.85 * Math.min(1, t / 0.004) * Math.exp(-t / 0.07);
-  }
-  tone(b, SR, { type: "sine", freq: 210, t0: 0, dur: 0.14, gain: 0.35, decay: 0.045 });   // 木盤の低い共鳴
-  tone(b, SR, { type: "sine", freq: 95, t0: 0.012, dur: 0.30, gain: 0.4, attack: 0.006, decay: 0.13 }); // 質量のボディ
-  tone(b, SR, { type: "sine", freq: 62, t0: 0.018, dur: 0.34, gain: 0.22, attack: 0.008, decay: 0.16 }); // 最低域の余韻
-  tone(b, SR, { type: "sine", freq: 760, t0: 0, dur: 0.05, gain: 0.18, attack: 0.001, decay: 0.014 });  // 小型スピーカー用の芯
-  const wet = reverb(b, SR, { decay: 1.3, mix: 0.22 });
-  console.log("✔", writeWav("place_b.wav", normalize(wet, 0.97), SR));
-}
-
-// 案C 硬質（カッ）：石と漆盤の硬い打撃。ドライ・残響最小＝張り詰めた高級感。
-{
-  const b = blank(0.32, SR);
-  // 硬い打撃トランジェント（高域までしっかり残す）
-  for (let i = 0; i < b.length; i++) { const t = i / SR; b[i] += noise() * 0.9 * Math.exp(-t / 0.003); }
-  lowpass(b, 9000, SR);
-  // 石どうしの高い打音（非整数比の短いクリック）
-  tone(b, SR, { type: "sine", freq: 3150, t0: 0, dur: 0.030, gain: 0.3, attack: 0.0003, decay: 0.007 });
-  tone(b, SR, { type: "sine", freq: 4480, t0: 0, dur: 0.022, gain: 0.16, attack: 0.0003, decay: 0.005 });
-  tone(b, SR, { type: "sine", freq: 1180, t0: 0, dur: 0.05, gain: 0.5, decay: 0.016 });   // カチッの主役
-  tone(b, SR, { type: "sine", freq: 330, t0: 0, dur: 0.09, gain: 0.34, decay: 0.03 });    // 痩せ防止のボディ
-  tone(b, SR, { type: "sine", freq: 150, t0: 0.008, dur: 0.12, gain: 0.18, attack: 0.003, decay: 0.05 }); // 小さな低音の点
-  const wet = reverb(b, SR, { decay: 0.7, mix: 0.1 }); // ドライ寄り
-  console.log("✔", writeWav("place_c.wav", normalize(wet, 0.95), SR));
-}
-
-// 案D 響盤（コォン）：盤の共鳴モードが長めに鳴り、ホール残響で余韻を引く。
-{
-  const b = blank(0.95, SR);
-  for (let i = 0; i < b.length; i++) { const t = i / SR; b[i] += noise() * 0.6 * Math.exp(-t / 0.005); }
-  lowpass(b, 5200, SR);
-  // アタックは現行よりわずかに柔らかく（余韻を主役にする）
-  tone(b, SR, { type: "sine", freq: 1900, t0: 0, dur: 0.05, gain: 0.22, attack: 0.0006, decay: 0.013 });
-  tone(b, SR, { type: "sine", freq: 880, t0: 0, dur: 0.07, gain: 0.42, decay: 0.022 });
-  // 盤の共鳴モード（互いに非整数比の中低域が長めに鳴る＝「響く盤」）
-  tone(b, SR, { type: "sine", freq: 243, t0: 0.004, dur: 0.55, gain: 0.34, attack: 0.003, decay: 0.16, vib: 3 });
-  tone(b, SR, { type: "sine", freq: 367, t0: 0.006, dur: 0.45, gain: 0.2, attack: 0.003, decay: 0.12, vib: 2 });
-  tone(b, SR, { type: "sine", freq: 512, t0: 0.008, dur: 0.35, gain: 0.12, attack: 0.003, decay: 0.09 });
-  tone(b, SR, { type: "sine", freq: 118, t0: 0.015, dur: 0.30, gain: 0.22, attack: 0.005, decay: 0.12 }); // 床を支える低音
-  const wet = reverb(b, SR, { decay: 2.4, mix: 0.42 });
-  console.log("✔", writeWav("place_d.wav", normalize(wet, 0.95), SR));
-}
