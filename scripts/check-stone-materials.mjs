@@ -1,9 +1,11 @@
 // 石マテリアルバリアントのE2E検証（issue #9）：
 //   ①既定（指定なし）は現状マテリアル（MeshStandardMaterial）のまま＝見た目を変えない
-//   ②黒バリアント（piano/urushi）が MeshPhysicalMaterial＋clearcoat＋envMap で適用される
+//   ②黒バリアント（theme_stone.js の physical 持ち全案）が MeshPhysicalMaterial＋
+//     表面層（clearcoat または sheen）＋envMap で適用される
 //   ③黒バリアントの黒石輝度が現状から大きく浮かない（数値判定：平均輝度差 ≤ +6/255）
-//   ④白バリアント（pearl/porcelain）が適用され、白石の明るさが保たれる
-//   ⑤?debug=1 のパネルに「石（黒）」「石（白）」テーマが3案ずつ並ぶ
+//   ④白バリアント（同・全案）が適用され、白石の明るさが保たれる（基準の9割以上）
+//   ⑤?debug=1 のパネルに「石（黒）」「石（白）」テーマが定義と同数並ぶ
+// 対象バリアントは theme_stone.js から動的に取得する＝案の追加はここを触らず検証対象になる。
 // 輝度計測：?slow=1 で公開される window.__view を使い、直接レンダ直後に gl.readPixels で
 // 初期配置の黒石(3,4)(4,3)・白石(3,3)(4,4)の上面ディスクをサンプリングする
 // （bloom無しの直接レンダ＝マテリアル差だけを比較。スクリーンショットは通常のbloom込み）。
@@ -15,8 +17,12 @@ import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
+import { STONE_BLACK_THEME, STONE_WHITE_THEME } from "../src/theme_stone.js";
 
 const ROOT = join(fileURLToPath(import.meta.url), "..", "..");
+// 検証対象＝physical を持つ全バリアント（テーマ定義から動的に取得）
+const BLACK_VARIANTS = STONE_BLACK_THEME.variants.filter((v) => v.physical);
+const WHITE_VARIANTS = STONE_WHITE_THEME.variants.filter((v) => v.physical);
 const HTTP_PORT = 8779;
 const CDP_PORT = 9237;
 const BASE = `http://localhost:${HTTP_PORT}`;
@@ -123,7 +129,8 @@ const PROBE = `(()=>{
   const white = pair(discStats(3, 3), discStats(4, 4));
   const matInfo = (key, faceIdx) => {
     const m = v.stoneMap.get(key).group.children[faceIdx === 1 ? 0 : 1].material[faceIdx];
-    return { type: m.type, clearcoat: m.clearcoat ?? null, env: !!m.envMap, iridescence: m.iridescence ?? null };
+    return { type: m.type, clearcoat: m.clearcoat ?? null, env: !!m.envMap,
+             iridescence: m.iridescence ?? null, sheen: m.sheen ?? null };
   };
   return { black, white, blackMat: matInfo("3,4", 1), whiteMat: matInfo("3,3", 2) };
 })()`;
@@ -155,28 +162,37 @@ const PROBE = `(()=>{
       && base.whiteMat.type === "MeshStandardMaterial", base);
     await shot(send, "/tmp/reversi-stone-current.png");
 
-    // ②③ 黒バリアント：物理マテリアル適用＋輝度が浮かない
-    for (const id of ["piano", "urushi"]) {
+    // ②③ 黒バリアント：物理マテリアル適用（定義した表面層が実機に乗る）＋輝度が浮かない
+    for (const { id, physical } of BLACK_VARIANTS) {
       const r = await measure(`&variant=stoneBlack:${id}`);
-      check(`② 黒[${id}] MeshPhysical＋clearcoat＋envMap が適用`,
-        r.blackMat.type === "MeshPhysicalMaterial" && r.blackMat.clearcoat >= 0.6 && r.blackMat.env === true,
-        r.blackMat);
+      // 表面層の照合：clearcoat 案は clearcoat が、sheen 案は sheen が定義値どおり乗ること
+      const surfaceOk =
+        (!physical.clearcoat || r.blackMat.clearcoat === physical.clearcoat)
+        && (!physical.sheen || r.blackMat.sheen === physical.sheen);
+      check(`② 黒[${id}] MeshPhysical＋表面層（clearcoat/sheen）＋envMap が適用`,
+        r.blackMat.type === "MeshPhysicalMaterial" && surfaceOk && r.blackMat.env === true,
+        { expected: physical, actual: r.blackMat });
       const diff = +(r.black.mean - base.black.mean).toFixed(2);
       check(`③ 黒[${id}] 平均輝度差 ${diff} ≤ +${LUM_TOLERANCE}（基準 ${base.black.mean} → ${r.black.mean}）`,
         diff <= LUM_TOLERANCE, { base: base.black, variant: r.black });
       await shot(send, `/tmp/reversi-stone-black-${id}.png`);
     }
 
-    // ④ 白バリアント：物理マテリアル適用＋白石の明るさが保たれる（基準の9割以上）
-    for (const id of ["pearl", "porcelain"]) {
+    // ④ 白バリアント：物理マテリアル適用＋白石の明るさが保たれる（基準の9割以上。
+    //    象牙の温白 tint 込みでもこの下限を守る＝「ごく僅かな色味」の実機側の裏付け）
+    for (const { id, physical } of WHITE_VARIANTS) {
       const r = await measure(`&variant=stoneWhite:${id}`);
+      const surfaceOk =
+        (!physical.clearcoat || r.whiteMat.clearcoat === physical.clearcoat)
+        && (!physical.iridescence || r.whiteMat.iridescence === physical.iridescence);
       check(`④ 白[${id}] MeshPhysical 適用＆白の明るさ維持（${base.white.mean} → ${r.white.mean}）`,
-        r.whiteMat.type === "MeshPhysicalMaterial" && r.whiteMat.clearcoat >= 0.6
+        r.whiteMat.type === "MeshPhysicalMaterial" && surfaceOk
         && r.white.mean >= base.white.mean * 0.9, { whiteMat: r.whiteMat, white: r.white });
       await shot(send, `/tmp/reversi-stone-white-${id}.png`);
     }
 
-    // ⑤ ?debug=1：パネルに両テーマが3案ずつ＋黒白同時指定が反映される
+    // ⑤ ?debug=1：パネルに両テーマが定義と同数並ぶ＋黒白同時指定が反映される
+    const nBlack = STONE_BLACK_THEME.variants.length, nWhite = STONE_WHITE_THEME.variants.length;
     await goto(`${BASE}/?slow=1&debug=1&variant=stoneBlack:piano,stoneWhite:pearl`);
     const panel = await evalIn(send, `(()=>{
       const sel = (t) => document.querySelector('#variant-panel select[data-theme="'+t+'"]');
@@ -184,8 +200,8 @@ const PROBE = `(()=>{
       return { black: b && { value: b.value, options: b.options.length },
                white: w && { value: w.value, options: w.options.length } };
     })()`);
-    check("⑤ ?debug=1 パネルに石（黒）/石（白）が3案ずつ＆選択反映",
-      panel.black?.options === 3 && panel.white?.options === 3
+    check(`⑤ ?debug=1 パネルに石（黒）${nBlack}案/石（白）${nWhite}案＆選択反映`,
+      panel.black?.options === nBlack && panel.white?.options === nWhite
       && panel.black?.value === "piano" && panel.white?.value === "pearl", panel);
     await evalIn(send, START_MATCH);
     await shot(send, "/tmp/reversi-stone-debug-panel.png");
