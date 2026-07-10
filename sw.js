@@ -1,5 +1,5 @@
 // オフライン対応のサービスワーカー（アプリシェルをキャッシュ）。
-const CACHE = "reversi-v19";
+const CACHE = "reversi-v20";
 const ASSETS = [
   "./",
   "./index.html",
@@ -19,6 +19,11 @@ const ASSETS = [
   "./src/motion.js",
   "./src/variants.js",
   "./src/debugpanel.js",
+  "./src/theme_place.js",
+  "./src/theme_flip.js",
+  "./src/theme_gameover.js",
+  "./src/theme_stone.js",
+  "./src/theme_timing.js",
   "./icons/icon-192.png",
   "./icons/icon-512.png",
   "./icons/icon-180.png",
@@ -45,6 +50,26 @@ const ASSETS = [
   "./audio/fanfare_lose.wav",
   "./audio/bgm_normal.wav",
   "./audio/bgm_close.wav",
+  "./audio/place_b.wav",
+  "./audio/place_c.wav",
+  "./audio/place_d.wav",
+  "./audio/place_e.wav",
+  "./audio/flip_land_stone.wav",
+  "./audio/flip_land_glass.wav",
+  "./audio/flip_land_lacquer.wav",
+  "./audio/flip_top_spark.wav",
+  "./audio/flip_top_flame.wav",
+  "./audio/flip_top_harp.wav",
+  "./audio/flip_top_celesta.wav",
+  "./audio/fanfare_win_royal.wav",
+  "./audio/fanfare_lose_royal.wav",
+  "./audio/fanfare_shutout_royal.wav",
+  "./audio/fanfare_win_orch.wav",
+  "./audio/fanfare_lose_orch.wav",
+  "./audio/fanfare_shutout_orch.wav",
+  "./audio/fanfare_win_cath.wav",
+  "./audio/fanfare_lose_cath.wav",
+  "./audio/fanfare_shutout_cath.wav",
 ];
 
 self.addEventListener("install", (e) => {
