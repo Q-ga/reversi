@@ -12,7 +12,12 @@ import { buildCSV, buildJSON } from "./exporter.js";
 import * as audio from "./audio.js";
 import { loadSettings, saveSettings } from "./settings.js";
 import { registry, isDebugMode } from "./variants.js";
+import { registerStoneThemes, resolveStoneVariants } from "./theme_stone.js";
+import { FLIP_TIMING_THEME } from "./theme_timing.js";
 import { mountDebugPanel } from "./debugpanel.js";
+import { PLACE_SOUND_THEME, placeSfxKeyOf } from "./theme_place.js";
+import { registerFlipThemes, applyFlipVariants } from "./theme_flip.js";
+import { registerGameoverTheme, gameoverSoundsFor } from "./theme_gameover.js";
 import { watchReducedMotion } from "./motion.js";
 import {
   listProfiles, addProfile, updateProfile, deleteProfile, addGame, listGames, MAX_PROFILES,
@@ -147,7 +152,11 @@ function startMatch(cfg) {
   match = { ...cfg, startedAt: Date.now(), moves: [] };
   state = newGame(BLACK);
   if (!view) {
-    view = createBoardView($("board3d"), onCell);
+    // めくりタイミング・プリセット（#10）を盤ビューへ。未指定・不正IDは既定（現状）。
+    view = createBoardView($("board3d"), onCell, undefined,
+      registry.variantOf("flipTiming", variantSelection)?.timing);
+    // 石マテリアルの比較ビルド（issue #9）：URLで選択中のバリアントを盤ビューへ適用
+    view.setStoneMaterialVariants(resolveStoneVariants(registry, variantSelection));
     if (location.search.includes("slow")) window.__view = view; // デバッグ用
   }
   view.setEffectsEnabled(appSettings.effectsOn); // 設定のエフェクト演出ON/OFFを反映
@@ -255,7 +264,7 @@ async function doMove(r, c) {
       onAppear: () => audio.playAppear(),              // 出現（フッ・極小）
       onLand: () => audio.playPlace(),                 // 着地（コツ・主役）
       onFlipLift: () => audio.playFlipLift(),          // 号砲の持ち上げ（スッ）
-      onFlipLand: (i) => audio.playFlipLand(i),        // 各めくりの着地（コツ・連鎖で上昇）
+      onFlipLand: (i) => audio.playFlipLandLayered(i, flippedCount), // 各めくりの着地（基音層＋上モノ層・#7）
       isBig,
       // ④ 角／大量返しは着地でフリーズし、光＋音を先に出してからめくる
       onImpact: () => {
@@ -577,22 +586,19 @@ async function openProfiles() {
 }
 
 // ============ 比較ビルド（バリアント切替・CONTEXT.md「開発・検収」）============
-// クラフトの検収用。後続のクラフト・パス（着石音/めくり音/終局音/石マテリアル/めくりタイミング）は
+// クラフトの検収用。後続のクラフト・パス（めくり音/終局音/石マテリアル/めくりタイミング）は
 // ここで registry.register によりテーマを登録し、registry.variantOf(テーマID, variantSelection) で
 // 選択中バリアント（実装値ごと）を取り出して適用する。
-// ダミーテーマ：登録→URL指定→適用の通し確認用。html要素のdata属性へ書くだけで、
-// 通常プレイの見た目・挙動には一切影響しない（CSS等からの参照なし）。
-registry.register({
-  id: "demo",
-  label: "ダミー（検収用）",
-  defaultId: "a",
-  variants: [
-    { id: "a", label: "案A（既定）" },
-    { id: "b", label: "案B" },
-  ],
-});
+// （初代ダミーテーマ demo は実テーマ到着により役目終了・削除済み——issue #6）
+registry.register(PLACE_SOUND_THEME); // 着石音（基音層）：定義は src/theme_place.js
+registerFlipThemes(registry);         // めくり音（#7）：基音層（質感）＋上モノ層（連鎖演出）
+registerGameoverTheme(registry);      // 終局音（#8）：豪華化バリアント。定義は theme_gameover.js
+registerStoneThemes(registry);        // 石マテリアル（#9）：黒=漆黒クリアコート／白=パール磁器。定義は theme_stone.js
+registry.register(FLIP_TIMING_THEME); // めくりタイミング（#10）：4プリセット。適用は startMatch の createBoardView
 const variantSelection = registry.resolve(location.search);
-document.documentElement.dataset.variantDemo = variantSelection.demo;
+audio.setPlaceVariant(placeSfxKeyOf(variantSelection));
+applyFlipVariants(variantSelection, audio); // めくり音の選択を audio へ適用（既定＝現行と同一）
+audio.applyGameoverVariant(gameoverSoundsFor(registry, variantSelection)); // 終局音の選択を適用
 // 切替パネルは ?debug=1 のときだけ生成する（フラグ無しではDOMに存在しない）
 if (isDebugMode(location.search)) {
   mountDebugPanel(registry, variantSelection);

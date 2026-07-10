@@ -10,6 +10,7 @@ import { OutputPass } from "../vendor/jsm/postprocessing/OutputPass.js";
 import { RoomEnvironment } from "../vendor/jsm/environments/RoomEnvironment.js";
 import { SIZE, EMPTY, BLACK, legalMoves } from "./rules.js";
 import { motionPolicy } from "./motion.js";
+import { normalizeFlipTiming } from "./theme_timing.js";
 
 const BOARD = 10; // 盤プレーンのワールドサイズ
 // 提供画像(1254px)の金グリッド線位置 → マス中心の正規化座標(0..1)
@@ -27,7 +28,12 @@ function cellToWorld(r, c) {
   return { x, z };
 }
 
-export function createBoardView(container, onCell, textureUrl = "./textures/board.png") {
+// flipTiming: めくりタイミング・プリセット（theme_timing.js。比較ビルドで切替）。
+// 未指定・不正値はキー単位で既定値（現状）へフォールバックする。
+export function createBoardView(container, onCell, textureUrl = "./textures/board.png", flipTiming = null) {
+  // めくり（連鎖めくり）の時間だけをプリセットで差し替える。
+  // アニメの構造（逐次・イージング・変動則）と着手の溜めはプリセットに依らず不変。
+  const FT = normalizeFlipTiming(flipTiming);
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.shadowMap.enabled = true;
@@ -116,10 +122,12 @@ export function createBoardView(container, onCell, textureUrl = "./textures/boar
 
   // 黒=上半分（上面＝顔テクスチャ／側面＝黒）、白=下半分（下面＝顔テクスチャ／側面＝白）
   // roughnessを上げてマット化＝鏡面ハイライト(灰色のテカリ)を消し、より黒く見せる
-  const blackFaceMat = new THREE.MeshStandardMaterial({ map: blackFaceTex, roughness: 0.88, metalness: 0.0 });
-  const blackEdgeMat = new THREE.MeshStandardMaterial({ color: 0x050505, roughness: 0.9, metalness: 0.0 });
-  const whiteFaceMat = new THREE.MeshStandardMaterial({ map: whiteFaceTex, roughness: 0.55, metalness: 0.0 });
-  const whiteEdgeMat = new THREE.MeshStandardMaterial({ color: 0xe9e7e0, roughness: 0.6, metalness: 0.0 });
+  // 既定（現状）案。比較ビルド（issue #9）では setStoneMaterialVariants がバリアント実装値を
+  // 受け取り、漆黒クリアコート／パール・磁器系の MeshPhysicalMaterial へ差し替える（letで持つ）。
+  let blackFaceMat = new THREE.MeshStandardMaterial({ map: blackFaceTex, roughness: 0.88, metalness: 0.0 });
+  let blackEdgeMat = new THREE.MeshStandardMaterial({ color: 0x050505, roughness: 0.9, metalness: 0.0 });
+  let whiteFaceMat = new THREE.MeshStandardMaterial({ map: whiteFaceTex, roughness: 0.55, metalness: 0.0 });
+  let whiteEdgeMat = new THREE.MeshStandardMaterial({ color: 0xe9e7e0, roughness: 0.6, metalness: 0.0 });
 
   // 石ジオメトリ：上半分(黒)＋下半分(白)の2段円柱。赤道で黒白が分かれ、90°で半々の断面が出る。
   // CylinderGeometryのマテリアル配列順 = [側面, 上面cap, 下面cap]
@@ -140,10 +148,80 @@ export function createBoardView(container, onCell, textureUrl = "./textures/boar
     return g;
   }
 
-  // 合法手ヒント＝つやガラスのドーム（半透明・クリアコート・内外で微色相差）。
-  // 石は球っぽさを避ける設計なので、映り込み用envMapはシーン全体でなくヒント専用に持たせる。
-  const hintPmrem = new THREE.PMREMGenerator(renderer);
-  const hintEnv = hintPmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  // 環境マップ：同梱の RoomEnvironment から PMREM でプログラム生成（新規バイナリアセット不要）。
+  // クリアコート系の石バリアント（issue #9）の映り込みに使う。scene.environment には設定しない
+  // ＝マテリアル単位で渡し、盤や他オブジェクトへ映り込みを波及させない（黒石を黒く沈ませる設計の維持）。
+  //
+  // 部屋を傾ける理由：真上カメラでは石の平らな上面が「天頂」を鏡面反射するが、RoomEnvironment は
+  // 天頂(+y)に最強の面光源（強度100）を持つため、そのままでは黒石のクリアコートが天井光を直反射し
+  // 黒が浮く（CDP実測：envMapIntensity 0.02 でも黒石平均輝度 +20/255）。スタジオ撮影で光源を
+  // 鏡面方向から外すのと同じ要領で部屋ごと傾け、静止時の上面反射を暗い壁面へ向ける
+  // （実測：傾け後は envMapIntensity 0.3 でも +2.4/255。検証は scripts/check-stone-materials.mjs）。
+  const roomScene = new RoomEnvironment();
+  roomScene.rotation.x = 0.6; // ≈34°：天頂の主光源を鏡面方向から外す
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const roomEnvTex = pmrem.fromScene(roomScene, 0.04).texture;
+  pmrem.dispose();
+  roomScene.dispose();
+
+  // バリアント実装値（physical: clearcoat 等）から物理ベースの石マテリアル一式を作る。
+  // ベース色・顔テクスチャは現状のまま維持し、表面層（clearcoat の艶／sheen の絹目／
+  // iridescence の薄膜干渉）と絞った映り込み（envMapIntensity）だけを足す
+  // ＝「黒石を黒く沈ませる」既存設計を壊さない。キー一覧は theme_stone.js 冒頭コメント参照。
+  function buildStoneMats(isBlack, phys) {
+    const common = {
+      metalness: 0.0,
+      roughness: phys.roughness ?? (isBlack ? 0.88 : 0.55),
+      clearcoat: phys.clearcoat ?? 0,
+      clearcoatRoughness: phys.clearcoatRoughness ?? 0.3,
+      envMap: roomEnvTex,
+      envMapIntensity: phys.envMapIntensity ?? 0.3,
+    };
+    if (phys.iridescence) { // パール・オパール案：薄膜干渉（真珠層・遊色）
+      common.iridescence = phys.iridescence;
+      common.iridescenceIOR = phys.iridescenceIOR ?? 1.3;
+      if (phys.iridescenceThicknessRange) {
+        common.iridescenceThicknessRange = phys.iridescenceThicknessRange;
+      }
+    }
+    if (phys.sheen) { // 墨サテン・象牙案：布・絹のような接線方向の柔らかい照り
+      common.sheen = phys.sheen;
+      common.sheenRoughness = phys.sheenRoughness ?? 0.4;
+      if (phys.sheenColor !== undefined) common.sheenColor = new THREE.Color(phys.sheenColor);
+    }
+    // tint（白石専用のごく僅かな乗算色。黒石はテーマ側テストで禁止）：
+    // 顔テクスチャに乗算されるベース color として与え、側面は既存の側面色に乗算する
+    // ＝新規テクスチャ無しで色味だけを僅かに動かす。
+    const faceColor = phys.tint !== undefined ? { color: phys.tint } : {};
+    const edgeBase = new THREE.Color(isBlack ? 0x050505 : 0xe9e7e0);
+    if (phys.tint !== undefined) edgeBase.multiply(new THREE.Color(phys.tint));
+    const face = new THREE.MeshPhysicalMaterial({ ...common, map: isBlack ? blackFaceTex : whiteFaceTex, ...faceColor });
+    const edge = new THREE.MeshPhysicalMaterial({ ...common, color: edgeBase });
+    return { face, edge };
+  }
+
+  // 石マテリアル差し替えAPI（比較ビルド issue #9）。theme_stone.js のバリアント定義
+  // { black, white } を受け取る。physical を持たないバリアント（現状案）は既定のまま維持する。
+  // 以後の makeStone は新マテリアルを参照し、生成済みの石にも即反映する。
+  function setStoneMaterialVariants({ black, white } = {}) {
+    if (black?.physical) {
+      blackFaceMat.dispose(); blackEdgeMat.dispose();
+      ({ face: blackFaceMat, edge: blackEdgeMat } = buildStoneMats(true, black.physical));
+    }
+    if (white?.physical) {
+      whiteFaceMat.dispose(); whiteEdgeMat.dispose();
+      ({ face: whiteFaceMat, edge: whiteEdgeMat } = buildStoneMats(false, white.physical));
+    }
+    // 生成済みの石へ反映（makeStone と同じマテリアル配列順 = [側面, 上面cap, 下面cap]）
+    for (const { group } of stoneMap.values()) {
+      const [upper, lower] = group.children;
+      upper.material = [blackEdgeMat, blackFaceMat, blackEdgeMat];
+      lower.material = [whiteEdgeMat, whiteEdgeMat, whiteFaceMat];
+    }
+  }
+
+  // 合法手ヒント＝つやガラスのドーム（半透明・内外で微色相差）。
+  // 反射(clearcoat/envMap)は使わない設計（下のhintMatBaseコメント参照）。
 
   // ドーム形状：上半球を薄く潰した凸レンズ。裾は今より広げる（0.32→0.46）。
   const HINT_BASE_R = STONE_R * 0.54;   // 裾の半径
@@ -470,9 +548,9 @@ export function createBoardView(container, onCell, textureUrl = "./textures/boar
   const LIFT = STONE_R * 2.2;        // 着手ドロップインの基準高さ
   const FLIP_LIFT = STONE_R * 3.8;   // ② めくりの浮上は全体的に高く
   const HOVER = STONE_R * 2.4;       // ① 出現時の空中静止高さ
-  const HOLD_MS = 135;               // 溜め時間（着手・めくり号砲の目安）
+  const HOLD_MS = 135;               // 着手の溜めの保持時間（既存の看板。プリセット対象外）
   const FREEZE_MS = 760;             // ④ 角/大量返し：着地後フリーズ（演出が終わる頃）→めくり
-  const PRE_FLIP_MS = 190;           // 通常手：着地後に一拍おいてから号砲（隅以外でも溜め）
+  // めくり側の溜め・号砲前遅延などの時間は FT（めくりタイミング・プリセット）から取る。
 
   // ① 着手の溜め：盤の真上に出現(フッ)→空中で静止(溜め)→落下＋着地(コツ)。
   function placeWithAnticipation(group, color, { onAppear, onLand } = {}) {
@@ -507,7 +585,7 @@ export function createBoardView(container, onCell, textureUrl = "./textures/boar
   }
 
   // フォロワー（2枚目以降）の裏返し：浮上しながらZ軸180°回転して着地。浮上は高め。
-  function flipStone(entry, toColor, dur = 520) {
+  function flipStone(entry, toColor, dur = FT.followMs) {
     const from = entry.group.rotation.z;
     const to = colorToFlip(toColor);
     entry.color = toColor;
@@ -526,7 +604,7 @@ export function createBoardView(container, onCell, textureUrl = "./textures/boar
     const to = colorToFlip(toColor);
     entry.color = toColor;
     const restY = STONE_H / 2;
-    const LIFT_MS = 150 * SPEED, HOLD = HOLD_MS * SPEED, ROT_MS = 360 * SPEED;
+    const LIFT_MS = FT.liftMs * SPEED, HOLD = FT.holdMs * SPEED, ROT_MS = FT.rotMs * SPEED;
     const total = LIFT_MS + HOLD + ROT_MS;
     addTween(total, (p) => {
       const t = p * total;
@@ -595,7 +673,7 @@ export function createBoardView(container, onCell, textureUrl = "./textures/boar
             shakeCamera(isCorner ? 1.25 : 0.9, isCorner ? 560 : 480); // 画面揺れを強く
             setTimeout(runFlips, FREEZE_MS * SPEED);   // フリーズ：演出が終わってからめくり
           } else {
-            setTimeout(runFlips, PRE_FLIP_MS * SPEED);  // 通常手：一拍おいてから号砲（溜め）
+            setTimeout(runFlips, FT.preFlipMs * SPEED); // 通常手：一拍おいてから号砲（溜め）
           }
         },
       });
@@ -613,8 +691,8 @@ export function createBoardView(container, onCell, textureUrl = "./textures/boar
           else if (onFlipLand) onFlipLand(idx);
         }
         // フォロワー（2枚目以降）は号砲が回り始める頃から距離順に波状
-        const followerStart = (150 + HOLD_MS) * SPEED;
-        const stepMs = 95 * SPEED;
+        const followerStart = (FT.liftMs + FT.holdMs) * SPEED;
+        const stepMs = FT.stepMs * SPEED;
         let maxFollowers = 0;
         for (let j = 1; ; j++) {
           const wave = groups.map((g) => g[j]).filter(Boolean);
@@ -631,8 +709,8 @@ export function createBoardView(container, onCell, textureUrl = "./textures/boar
           }
         }
         // 完了予約：号砲終端とフォロワー終端の遅い方＋余韻
-        const leadEnd = (150 + HOLD_MS + 360) * SPEED;
-        const followerEnd = maxFollowers >= 1 ? followerStart + (maxFollowers - 1) * stepMs + 520 * SPEED : 0;
+        const leadEnd = (FT.liftMs + FT.holdMs + FT.rotMs) * SPEED;
+        const followerEnd = maxFollowers >= 1 ? followerStart + (maxFollowers - 1) * stepMs + FT.followMs * SPEED : 0;
         setTimeout(resolve, Math.max(leadEnd, followerEnd) + 320 * SPEED);
       }
     });
@@ -645,6 +723,7 @@ export function createBoardView(container, onCell, textureUrl = "./textures/boar
     animateMove,
     applyEffects,
     setEffectsEnabled(on) { effectsEnabled = !!on; },
+    setStoneMaterialVariants, // 石マテリアルのバリアント差し替え（比較ビルド issue #9）
     setReducedMotion(on) { reducedMotion = on === true; }, // OS設定由来の抑制（トグルとは独立）
     // 盤面の明るさ(0..1)を露出に反映する。0.5で基準露出（現状の見た目）、
     // 0で-1段(×0.5)・1で+1段(×2)の指数マッピング（露出は乗算的な量のため知覚的に等間隔になる）。

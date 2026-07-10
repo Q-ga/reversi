@@ -33,7 +33,7 @@ let currentBgm = null;
 let bgmRunning = false;
 
 // 音源を更新したらここを上げる（Service Worker等の旧キャッシュを確実に回避）
-const AUDIO_VER = 11;
+const AUDIO_VER = 12;
 // モジュール読込時にファイルを先読み（decodeはinit後）
 for (const [k, url] of Object.entries({ ...SFX_FILES, ...BGM_FILES })) {
   fetch(`${url}?v=${AUDIO_VER}`).then((r) => r.arrayBuffer()).then((ab) => { rawBuffers[k] = ab; }).catch(() => {});
@@ -107,7 +107,7 @@ function playBuffer(name, { rate = 1, gain = 1 } = {}) {
 // ---- 効果音 ----
 // ① 着手の溜め：出現の瞬間に「フッ」（極小・flip_lit流用）、着地の瞬間に「コツ」（主役・やや大きめ）
 export function playAppear() { playBuffer("flip_lift", { gain: 0.12 }); }
-export function playPlace() { playBuffer("place", { gain: 1.0 }); }
+export function playPlace() { playBuffer(placeSfxName(), { gain: 1.0 }); } // 着石音バリアント対応（末尾ブロック参照）
 // ② めくり：号砲の持ち上げで「スッ」を1回、各めくりの着地で「コツ」（連鎖で音程上昇）
 export function playFlipLift() { playBuffer("flip_lift", { gain: 0.22 }); }
 export function playFlipLand(i = 0) {
@@ -210,4 +210,142 @@ export function stopBgm() {
     delete bgmTracks[name];
   }
   currentBgm = null;
+}
+
+// ===================== 着石音バリアント（比較ビルド・issue #6） =====================
+// テーマ「placeSound」（src/theme_place.js）の選択を main.js から setPlaceVariant で注入する。
+// 既定（"place"＝現行）のままなら追加の通信・挙動変化は一切ない（選定までは本番の音を変えない）。
+// 既定以外が選ばれたときだけ、その案のWAVを遅延fetchして再生キーを差し替える。
+const PLACE_VARIANT_FILES = {
+  place_b: "./audio/place_b.wav", // 案B 重打（ドスッ）
+  place_c: "./audio/place_c.wav", // 案C 硬質（カッ）
+  place_d: "./audio/place_d.wav", // 案D 響盤（コォン）
+  place_e: "./audio/place_e.wav", // 案E 打碁（パチィン）
+};
+let placeSfxKey = "place"; // playPlace が再生するバッファ名（既定＝現行 place.wav）
+
+// playPlace から呼ぶ再生キーの解決（関数宣言なので定義位置より前の playPlace からも安全）。
+// 選択した案の decode がまだなら現行音へフォールバックし、着地音の無音化を防ぐ。
+function placeSfxName() { return buffers[placeSfxKey] ? placeSfxKey : "place"; }
+
+// 着石音バリアントを切り替える。key は "place"（現行）か PLACE_VARIANT_FILES のキー。
+// 未知のキーは無視して現行のまま（レジストリ側で正規化済みだが、境界の二重ガード）。
+export function setPlaceVariant(key) {
+  if (key === "place") { placeSfxKey = "place"; return; }
+  const url = PLACE_VARIANT_FILES[key];
+  if (!url) return;
+  placeSfxKey = key;
+  if (rawBuffers[key]) return; // 取得済み（init() の一括decode対象に入っている）
+  fetch(`${url}?v=${AUDIO_VER}`)
+    .then((r) => r.arrayBuffer())
+    .then((ab) => {
+      rawBuffers[key] = ab;
+      // init() 済みなら即decode（init前なら init() 内の一括decodeに任せる）
+      if (ctx) ctx.decodeAudioData(ab.slice(0)).then((buf) => { buffers[key] = buf; }).catch(() => {});
+    })
+    .catch(() => {});
+}
+
+// ===================== めくり音バリアント（issue #7・基音層/上モノ層） =====================
+// 既存コードに触れない追記型ブロック。テーマ定義・プラン計算は src/theme_flip.js（純ロジック）、
+// 選択の適用は main.js が applyFlipVariants(selection, audio) で setFlipBase/setFlipTop を呼ぶ。
+// 既定（バリアント未指定）の挙動は現行 playFlipLand と完全に同一（flip_land / gain 0.9 / 同じ上昇則）。
+import { flipBaseRate } from "./theme_flip.js";
+
+// バリアント用の追加音源（scripts/gen-audio.mjs 末尾の追記ブロックで生成）
+const FLIP_VARIANT_FILES = {
+  flip_land_stone: "./audio/flip_land_stone.wav",
+  flip_land_glass: "./audio/flip_land_glass.wav",
+  flip_land_lacquer: "./audio/flip_land_lacquer.wav",
+  flip_top_spark: "./audio/flip_top_spark.wav",
+  flip_top_flame: "./audio/flip_top_flame.wav",
+  flip_top_harp: "./audio/flip_top_harp.wav",
+  flip_top_celesta: "./audio/flip_top_celesta.wav",
+};
+// 先読み。init() 前に届けば既存の decode 一括処理に乗り、init() 後に届いた分はここで即 decode する
+// （既存の先読みと違いモジュール末尾＝開始が遅い分、到着が init を跨ぐレースを自前で潰す）。
+for (const [k, url] of Object.entries(FLIP_VARIANT_FILES)) {
+  fetch(`${url}?v=${AUDIO_VER}`).then((r) => r.arrayBuffer()).then((ab) => {
+    rawBuffers[k] = ab;
+    if (ctx && !buffers[k]) {
+      ctx.decodeAudioData(ab.slice(0)).then((buf) => { buffers[k] = buf; }).catch(() => {});
+    }
+  }).catch(() => {});
+}
+
+// CDP検証用の計測フック：?audiotap=1 のときだけ発音指示を window.__flipTap へ記録し、
+// 直接発音用の window.__flipPlay を公開する。通常プレイ（パラメータ無し）では一切何もしない。
+const AUDIO_TAP = typeof location !== "undefined" &&
+  new URLSearchParams(location.search).get("audiotap") === "1";
+function tapFlip(rec) {
+  if (!AUDIO_TAP) return;
+  (window.__flipTap = window.__flipTap || []).push(rec);
+}
+
+// 基音層の選択状態（既定＝現行の flip_land / gain 0.9）と、上モノ層プレイヤー（null＝なし＝現行）。
+let flipBaseName = "flip_land";
+let flipBaseGain = 0.9;
+let flipTopPlayer = null;
+
+// 基音層の質感を切り替える（theme_flip.js の applyFlipVariants から呼ばれる）。不正値は既定に倒す。
+export function setFlipBase(name, gain = 0.9) {
+  flipBaseName = typeof name === "string" && name ? name : "flip_land";
+  const g = Number(gain);
+  flipBaseGain = Number.isFinite(g) && g > 0 ? g : 0.9;
+}
+// 上モノ層プレイヤー（(i, total) => void）を差し替える。関数以外は「なし」。
+export function setFlipTop(player) {
+  flipTopPlayer = typeof player === "function" ? player : null;
+}
+// 上モノ層実装から使う汎用再生口（バッファ名＋rate/gain 指定）。
+export function playSfx(name, { rate = 1, gain = 1 } = {}) {
+  tapFlip({ layer: "top", name, rate, gain });
+  playBuffer(name, { rate, gain });
+}
+
+// めくり着地の二層再生（main.js の onFlipLand から呼ばれる）。
+//   基音層＝選択中の質感バッファ＋既存と同一のピッチ上昇則（1枚ごとの発音は全案で維持）。
+//   上モノ層＝選択中の演出プレイヤー（なし可）。i＝何枚目か、total＝この手の総返し枚数（変動則用）。
+export function playFlipLandLayered(i = 0, total = 0) {
+  const rate = flipBaseRate(i);
+  tapFlip({ layer: "base", name: flipBaseName, rate, gain: flipBaseGain, i, total });
+  playBuffer(flipBaseName, { rate, gain: flipBaseGain });
+  if (flipTopPlayer) { try { flipTopPlayer(i, total); } catch {} } // 音は非必須＝対局進行をブロックしない
+}
+if (AUDIO_TAP) window.__flipPlay = playFlipLandLayered;
+
+// ===================== 終局音バリアント（#8・比較ビルド・追記ブロック） =====================
+// 豪華化案の音源を既存の読み込み機構へ追加し、EVENT_SOUND の終局系3タグの割り当てを
+// 選択中バリアント（theme_gameover.js）へ差し替える。既存の音・再生経路は一切変更しない。
+const GAMEOVER_SFX_FILES = {
+  fanfare_win_royal: "./audio/fanfare_win_royal.wav",
+  fanfare_lose_royal: "./audio/fanfare_lose_royal.wav",
+  fanfare_shutout_royal: "./audio/fanfare_shutout_royal.wav",
+  fanfare_win_orch: "./audio/fanfare_win_orch.wav",
+  fanfare_lose_orch: "./audio/fanfare_lose_orch.wav",
+  fanfare_shutout_orch: "./audio/fanfare_shutout_orch.wav",
+  fanfare_win_cath: "./audio/fanfare_win_cath.wav",
+  fanfare_lose_cath: "./audio/fanfare_lose_cath.wav",
+  fanfare_shutout_cath: "./audio/fanfare_shutout_cath.wav",
+};
+// 先読み（冒頭の既存ループと同方式）。init() 前に届けば rawBuffers 経由で init がdecodeし、
+// init() 後に届いた分はここで直接decodeする（後着の取りこぼし防止）。
+for (const [k, url] of Object.entries(GAMEOVER_SFX_FILES)) {
+  fetch(`${url}?v=${AUDIO_VER}`).then((r) => r.arrayBuffer()).then((ab) => {
+    rawBuffers[k] = ab;
+    if (ctx) ctx.decodeAudioData(ab.slice(0)).then((buf) => { buffers[k] = buf; }).catch(() => {});
+  }).catch(() => {});
+}
+
+// 終局系タグの音割り当てを差し替える。sounds: { タグ: [バッファ名, ゲイン] }
+// （theme_gameover.js のバリアント定義）。null・不正値は無視＝既定（現状の割り当て）のまま。
+// 対象タグは終局3種に固定し、出し分け構造（タグ集合）は増減させない。
+export function applyGameoverVariant(sounds) {
+  if (!sounds || typeof sounds !== "object") return;
+  for (const tag of ["gameover", "gameover-draw", "shutout"]) {
+    const e = sounds[tag];
+    if (Array.isArray(e) && typeof e[0] === "string" && typeof e[1] === "number") {
+      EVENT_SOUND[tag] = [e[0], e[1]];
+    }
+  }
 }
