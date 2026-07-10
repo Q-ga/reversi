@@ -3,6 +3,7 @@
 //
 // 使い方:
 //   node scripts/check-fps.mjs [--port=8775] [--cdp-port=9231] [--threshold=55]
+//                              [--variant=テーマ:案ID,...]（比較ビルドのバリアント適用下で計測）
 //   環境変数でも上書き可: REVERSI_PORT / CDP_PORT / FPS_THRESHOLD
 //   devserver が対象ポートで未起動なら自動で起動し、終了時に片付ける。
 //
@@ -26,7 +27,9 @@ if (![PAGE_PORT, CDP_PORT, THRESHOLD].every((n) => Number.isFinite(n) && n > 0))
 }
 
 const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-const URL = `http://localhost:${PAGE_PORT}/?slow=1`; // slow=1 で __view を露出しつつ実速度のまま
+// バリアント適用下の計測（任意）：石マテリアル等の重い案が fps を落とさないかの検証に使う
+const VARIANT = arg("variant") ?? "";
+const URL = `http://localhost:${PAGE_PORT}/?slow=1${VARIANT ? `&variant=${encodeURIComponent(VARIANT)}` : ""}`; // slow=1 で __view を露出しつつ実速度のまま
 const JANK_MS = 33.4; // 60fps の2フレーム分超＝コマ落ちとみなす間隔
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const scriptsDir = dirname(fileURLToPath(import.meta.url));

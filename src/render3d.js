@@ -165,8 +165,9 @@ export function createBoardView(container, onCell, textureUrl = "./textures/boar
   roomScene.dispose();
 
   // バリアント実装値（physical: clearcoat 等）から物理ベースの石マテリアル一式を作る。
-  // ベース色・顔テクスチャは現状のまま維持し、薄い艶層（clearcoat）と絞った映り込み
-  // （envMapIntensity）だけを足す＝「黒石を黒く沈ませる」既存設計を壊さない。
+  // ベース色・顔テクスチャは現状のまま維持し、表面層（clearcoat の艶／sheen の絹目／
+  // iridescence の薄膜干渉）と絞った映り込み（envMapIntensity）だけを足す
+  // ＝「黒石を黒く沈ませる」既存設計を壊さない。キー一覧は theme_stone.js 冒頭コメント参照。
   function buildStoneMats(isBlack, phys) {
     const common = {
       metalness: 0.0,
@@ -176,12 +177,26 @@ export function createBoardView(container, onCell, textureUrl = "./textures/boar
       envMap: roomEnvTex,
       envMapIntensity: phys.envMapIntensity ?? 0.3,
     };
-    if (phys.iridescence) { // パール案のみ：薄い虹彩（真珠層）
+    if (phys.iridescence) { // パール・オパール案：薄膜干渉（真珠層・遊色）
       common.iridescence = phys.iridescence;
       common.iridescenceIOR = phys.iridescenceIOR ?? 1.3;
+      if (phys.iridescenceThicknessRange) {
+        common.iridescenceThicknessRange = phys.iridescenceThicknessRange;
+      }
     }
-    const face = new THREE.MeshPhysicalMaterial({ ...common, map: isBlack ? blackFaceTex : whiteFaceTex });
-    const edge = new THREE.MeshPhysicalMaterial({ ...common, color: isBlack ? 0x050505 : 0xe9e7e0 });
+    if (phys.sheen) { // 墨サテン・象牙案：布・絹のような接線方向の柔らかい照り
+      common.sheen = phys.sheen;
+      common.sheenRoughness = phys.sheenRoughness ?? 0.4;
+      if (phys.sheenColor !== undefined) common.sheenColor = new THREE.Color(phys.sheenColor);
+    }
+    // tint（白石専用のごく僅かな乗算色。黒石はテーマ側テストで禁止）：
+    // 顔テクスチャに乗算されるベース color として与え、側面は既存の側面色に乗算する
+    // ＝新規テクスチャ無しで色味だけを僅かに動かす。
+    const faceColor = phys.tint !== undefined ? { color: phys.tint } : {};
+    const edgeBase = new THREE.Color(isBlack ? 0x050505 : 0xe9e7e0);
+    if (phys.tint !== undefined) edgeBase.multiply(new THREE.Color(phys.tint));
+    const face = new THREE.MeshPhysicalMaterial({ ...common, map: isBlack ? blackFaceTex : whiteFaceTex, ...faceColor });
+    const edge = new THREE.MeshPhysicalMaterial({ ...common, color: edgeBase });
     return { face, edge };
   }
 
