@@ -3,8 +3,11 @@
 //   ②URLパラメータ ?variant=placeSound:mass でバリアント直接指定できる（パネルのselectに反映）
 //   ③不正ID（?variant=placeSound:zzz）は既定値へフォールバック
 //   ④?debug=1 でのみパネルが表示される
-//   ⑤パネルで切替→URL更新＆リロード→選択が適用される
-//   ※音が実際に切り替わることの検証（発音カウント）は check-place-sound.mjs が担う。
+//   ⑤パネル切替はライブ適用：リロードせずURLだけ replaceState で同期される
+//   ⑥対局の途中で切り替えても対局がリセットされない：対局中にパネルで着石音・石・タイミングを
+//     切り替え→ページ再読込なし（マーカー生存）・対局画面のまま・次の着手で新しい音が鳴る・
+//     タイミング現在値が差し替わる・ページエラーなし
+//   ※各案ごとの網羅的な発音検証は check-place-sound.mjs 等の専用スクリプトが担う。
 // devserver(8765固定)とは別に、ポート8772の内蔵静的サーバを使う（他エージェントと衝突回避）。
 import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
@@ -93,14 +96,68 @@ const OBSERVE = `({
     const r4 = await evalIn(send, OBSERVE);
     check("④ ?debug=1 でパネル表示＆select=current＆5案", r4.panel === true && r4.select === "current" && r4.options === 5, r4);
 
-    // ⑤ パネルで案massへ切替→URL更新＆リロード→適用される（debug=1は維持）
-    await evalIn(send, `(()=>{ const s=document.querySelector('#variant-panel select[data-theme="placeSound"]');
+    // ⑤ パネル切替はライブ適用：リロードせず（マーカー生存）URLだけ replaceState で同期される
+    await evalIn(send, `(()=>{ window.__marker = 1;
+      const s=document.querySelector('#variant-panel select[data-theme="placeSound"]');
       s.value='mass'; s.dispatchEvent(new Event('change',{bubbles:true})); return true; })()`);
-    await sleep(1800); // location.assign によるリロード待ち
-    const r5 = await evalIn(send, OBSERVE);
-    check("⑤ パネル切替→リロード後に案mass適用＆URL更新",
-      r5.panel === true && r5.select === "mass"
+    await sleep(400);
+    const r5 = await evalIn(send, `({ ...${OBSERVE}, marker: window.__marker ?? null })`);
+    check("⑤ パネル切替がライブ適用（リロード無し＆URL同期＆debug=1維持）",
+      r5.panel === true && r5.select === "mass" && r5.marker === 1
       && r5.url.includes("variant=placeSound%3Amass") && r5.url.includes("debug=1"), r5);
+
+    // ⑥ 対局の途中で切り替えても対局がリセットされない。
+    //    slow=1 で window.__view を公開させ、check-place-sound.mjs と同じ座標投影で盤をクリックする。
+    //    発音フックはナビゲーション前に仕込む（AudioBufferSourceNode.start のバッファ長で音を同定。
+    //    着石音の長さ：current=420ms／mass=550ms——gen-audio.mjs の識別子コメント参照）。
+    await send("Page.addScriptToEvaluateOnNewDocument", { source: `
+      window.__sndLog = [];
+      window.__err = []; addEventListener('error', (e) => window.__err.push(String(e.message || e.error)));
+      const orig = AudioBufferSourceNode.prototype.start;
+      AudioBufferSourceNode.prototype.start = function (...a) {
+        window.__sndLog.push({ ms: this.buffer ? Math.round(this.buffer.duration * 1000) : -1, loop: !!this.loop });
+        return orig.apply(this, a);
+      };
+    ` });
+    await goto(`${BASE}/?debug=1&slow=1`, 1800);
+    const r6 = await evalIn(send, `(async () => {
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const pick = (theme, id) => { const s = document.querySelector('#variant-panel select[data-theme="' + theme + '"]');
+        s.value = id; s.dispatchEvent(new Event('change', { bubbles: true })); };
+      // 2人対戦を開始し、黒(2,3)を打つ（現行の着石音 420ms が鳴るはず）
+      document.querySelector('[data-mode="2p"]').click(); await sleep(80);
+      document.getElementById('start-game').click(); await sleep(800);
+      const v = window.__view, T = v.THREE;
+      const clickCell = (r, c) => {
+        const { x, z } = v.cellToWorld(r, c);
+        const p = new T.Vector3(x, v.STONE_H / 2, z).project(v.camera);
+        const rect = v.renderer.domElement.getBoundingClientRect();
+        v.renderer.domElement.dispatchEvent(new MouseEvent('click', {
+          clientX: rect.left + (p.x * 0.5 + 0.5) * rect.width,
+          clientY: rect.top + (-p.y * 0.5 + 0.5) * rect.height, bubbles: true }));
+      };
+      window.__marker = 1;
+      clickCell(2, 3); await sleep(2600); // 黒：着手アニメ＋めくり完了待ち
+      const sndBefore = window.__sndLog.filter((s) => !s.loop && s.ms === 420).length;
+      const stonesBefore = v.stoneMap.size;
+      // 対局の途中で3テーマを切替（着石音mass／黒石piano／タイミングmax）→対局は続いたまま
+      pick('placeSound', 'mass'); pick('stoneBlack', 'piano'); pick('flipTiming', 'max');
+      await sleep(900); // 遅延fetch＋decode（place_b.wav）待ち
+      clickCell(2, 4); await sleep(3400); // 白：新タイミング(max)ぶん長めに待つ
+      return {
+        marker: window.__marker ?? null,                        // 1のまま＝リロードしていない
+        gameScreen: document.getElementById('screen-game').classList.contains('active'),
+        stonesBefore, stonesAfter: v.stoneMap.size,             // 5→6＝対局が継続している
+        sndCurrent: sndBefore,                                  // 切替前の手＝現行(420ms)
+        sndMass: window.__sndLog.filter((s) => !s.loop && s.ms === 550).length, // 切替後の手＝mass(550ms)
+        liftMs: v.getFlipTiming().liftMs,                       // 280＝タイミングmaxが即時反映
+        url: location.href, err: window.__err,
+      };
+    })()`);
+    check("⑥ 対局中ライブ切替：リロード無し・対局継続・新音とタイミング反映・エラー0",
+      r6.marker === 1 && r6.gameScreen === true && r6.stonesBefore === 5 && r6.stonesAfter === 6
+      && r6.sndCurrent >= 1 && r6.sndMass >= 1 && r6.liftMs === 280
+      && r6.url.includes("variant=") && r6.err.length === 0, r6);
 
     const cap = await send("Page.captureScreenshot", { format: "png" });
     writeFileSync("/tmp/reversi-variants.png", Buffer.from(cap.result.data, "base64"));

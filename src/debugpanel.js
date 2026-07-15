@@ -1,7 +1,10 @@
 // 比較ビルドのバリアント切替パネル（審査UI）。?debug=1 のときだけ main.js から呼ばれる。
 // フラグ無しではこのモジュールの関数自体が呼ばれず、DOMには一切生成されない。
-// 切替はシンプル優先：URLの variant パラメータを書き換えてリロードし、全体を再初期化する
-// （状態のホットスワップはしない）。
+//
+// 切替はライブ適用：onApply（main.js の applyVariantSelection）で対局を保ったまま即反映し、
+// URL の variant パラメータは history.replaceState で同期する（リロードしない＝対局をリセット
+// しない。審査員が対局の途中で案を聴き比べ・見比べられることが検収方式の要）。
+// URL同期はリロード・共有・スクショ再現のため：いつリロードしても同じ選択で立ち上がる。
 import { buildVariantParam } from "./variants.js";
 
 // パネルのスタイル。index.html のCSSには触れず、デバッグ専用としてここに閉じ込める。
@@ -10,7 +13,8 @@ const PANEL_CSS = `
   background: rgba(10,10,11,.92); border: 1px solid #3a3320; border-radius: 10px;
   padding: 10px 12px; color: #ece3cf; font-size: 12px; max-width: 250px;
   box-shadow: 0 6px 18px rgba(0,0,0,.6); }
-#variant-panel h3 { margin: 0 0 6px; font-size: 12px; color: #d9b75d; letter-spacing: 1px; }
+#variant-panel h3 { margin: 0 0 2px; font-size: 12px; color: #d9b75d; letter-spacing: 1px; }
+#variant-panel .vp-note { margin: 0 0 4px; font-size: 10px; color: #9c9276; }
 #variant-panel .vp-row { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
 #variant-panel .vp-row label { flex: 1; color: #9c9276; }
 #variant-panel select { background: #15130d; color: #ece3cf; border: 1px solid #3a3320;
@@ -19,7 +23,9 @@ const PANEL_CSS = `
 
 // パネルを生成して document.body に取り付ける。
 // registry: variants.js のレジストリ／selection: resolve 済みの選択（全テーマぶん）。
-export function mountDebugPanel(registry, selection, doc = document) {
+// onApply: 選択変更時に呼ぶライブ適用コールバック（(selection) => void）。
+// 省略時（旧呼び出し互換・テスト用）はリロード方式にフォールバックする。
+export function mountDebugPanel(registry, selection, doc = document, onApply = null) {
   const style = doc.createElement("style");
   style.textContent = PANEL_CSS;
   doc.head.appendChild(style);
@@ -29,6 +35,15 @@ export function mountDebugPanel(registry, selection, doc = document) {
   const title = doc.createElement("h3");
   title.textContent = "比較ビルド";
   panel.appendChild(title);
+  if (onApply) {
+    const note = doc.createElement("div");
+    note.className = "vp-note";
+    note.textContent = "対局を保ったまま即反映";
+    panel.appendChild(note);
+  }
+
+  // 現在の選択。複数テーマを続けて切り替えても前の変更を失わないよう、ここで積み上げる。
+  let current = { ...selection };
 
   for (const theme of registry.list()) {
     const row = doc.createElement("div");
@@ -44,10 +59,16 @@ export function mountDebugPanel(registry, selection, doc = document) {
       opt.selected = v.id === selection[theme.id];
       select.appendChild(opt);
     }
-    // 変更したら URL を書き換えてリロード（debug=1 等の他パラメータは維持する）
     select.addEventListener("change", () => {
-      const next = { ...selection, [theme.id]: select.value };
-      applySelectionToUrl(registry, next, doc.defaultView.location);
+      current = { ...current, [theme.id]: select.value };
+      if (onApply) {
+        // ライブ適用（対局を保つ）＋URLだけ静かに同期
+        try { onApply(current); } catch {} // 審査UIの不調で対局を巻き込まない
+        syncSelectionToUrl(registry, current, doc.defaultView);
+      } else {
+        // 旧方式：URLを書き換えてリロードし全体を再初期化する
+        applySelectionToUrl(registry, current, doc.defaultView.location);
+      }
     });
     row.appendChild(label);
     row.appendChild(select);
@@ -57,11 +78,21 @@ export function mountDebugPanel(registry, selection, doc = document) {
   return panel;
 }
 
-// 選択を URL の variant パラメータへ反映して遷移する（リロード方式）。
-function applySelectionToUrl(registry, selection, location) {
+// 選択を URL の variant パラメータへ組み立てる共通部（純粋）。
+function urlWithSelection(registry, selection, location) {
   const url = new URL(location.href);
   const param = buildVariantParam(registry.list(), selection);
   url.searchParams.delete("variant");
   if (param) url.searchParams.set("variant", param);
-  location.assign(url.toString());
+  return url.toString();
+}
+
+// ライブ適用時のURL同期：履歴を汚さず現在エントリだけ書き換える（リロードしない）。
+function syncSelectionToUrl(registry, selection, win) {
+  try { win.history.replaceState(null, "", urlWithSelection(registry, selection, win.location)); } catch {}
+}
+
+// 旧方式（onApply 無しのフォールバック）：URLへ反映して遷移＝リロード。
+function applySelectionToUrl(registry, selection, location) {
+  location.assign(urlWithSelection(registry, selection, location));
 }
