@@ -595,13 +595,27 @@ registerFlipThemes(registry);         // めくり音（#7）：基音層（質�
 registerGameoverTheme(registry);      // 終局音（#8）：豪華化バリアント。定義は theme_gameover.js
 registerStoneThemes(registry);        // 石マテリアル（#9）：黒=漆黒クリアコート／白=パール磁器。定義は theme_stone.js
 registry.register(FLIP_TIMING_THEME); // めくりタイミング（#10）：4プリセット。適用は startMatch の createBoardView
-const variantSelection = registry.resolve(location.search);
-audio.setPlaceVariant(placeSfxKeyOf(variantSelection));
-applyFlipVariants(variantSelection, audio); // めくり音の選択を audio へ適用（既定＝現行と同一）
-audio.applyGameoverVariant(gameoverSoundsFor(registry, variantSelection)); // 終局音の選択を適用
+let variantSelection = registry.resolve(location.search);
+
+// 選択を全テーマへ一括適用する（起動時＋切替パネルのライブ切替の両方から呼ぶ）。
+// 対局状態（match/state/view の盤面）には一切触れない＝対局の途中で切り替えても
+// 対局はリセットされず、音は次の発音から・石マテリアルは即時・めくりタイミングは
+// 次のめくりから反映される。盤ビュー未生成（メニュー画面）なら音だけ適用し、
+// 石・タイミングは startMatch の生成時適用（下の view 生成コード）に任せる。
+function applyVariantSelection(sel) {
+  variantSelection = sel;
+  audio.setPlaceVariant(placeSfxKeyOf(sel));
+  applyFlipVariants(sel, audio); // めくり音の選択を audio へ適用（既定＝現行と同一）
+  audio.applyGameoverVariant(gameoverSoundsFor(registry, sel)); // 終局音の選択を適用
+  if (view) {
+    view.setStoneMaterialVariants(resolveStoneVariants(registry, sel));
+    view.setFlipTiming(registry.variantOf("flipTiming", sel)?.timing);
+  }
+}
+applyVariantSelection(variantSelection);
 // 切替パネルは ?debug=1 のときだけ生成する（フラグ無しではDOMに存在しない）
 if (isDebugMode(location.search)) {
-  mountDebugPanel(registry, variantSelection);
+  mountDebugPanel(registry, variantSelection, document, applyVariantSelection);
 }
 
 showScreen("menu");

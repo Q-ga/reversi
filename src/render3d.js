@@ -33,7 +33,11 @@ function cellToWorld(r, c) {
 export function createBoardView(container, onCell, textureUrl = "./textures/board.png", flipTiming = null) {
   // めくり（連鎖めくり）の時間だけをプリセットで差し替える。
   // アニメの構造（逐次・イージング・変動則）と着手の溜めはプリセットに依らず不変。
-  const FT = normalizeFlipTiming(flipTiming);
+  // let なのはライブ切替（比較ビルドの審査中に対局を保ったままプリセットを差し替える）のため。
+  // 進行中のアニメには影響せず、次のめくりから新タイミングが効く。
+  let FT = normalizeFlipTiming(flipTiming);
+  function setFlipTiming(timing) { FT = normalizeFlipTiming(timing); }
+  function getFlipTiming() { return FT; } // CDP検証用（読み取り専用の凍結オブジェクト）
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.shadowMap.enabled = true;
@@ -201,17 +205,18 @@ export function createBoardView(container, onCell, textureUrl = "./textures/boar
   }
 
   // 石マテリアル差し替えAPI（比較ビルド issue #9）。theme_stone.js のバリアント定義
-  // { black, white } を受け取る。physical を持たないバリアント（現状案）は既定のまま維持する。
+  // { black, white } を受け取る。physical を持たないバリアント（現状案）は既定マテリアルに戻す
+  // （ライブ切替で「現状」へ帰る径路。既定は使い回すので dispose しない）。
   // 以後の makeStone は新マテリアルを参照し、生成済みの石にも即反映する。
+  const defaultBlackMats = { face: blackFaceMat, edge: blackEdgeMat };
+  const defaultWhiteMats = { face: whiteFaceMat, edge: whiteEdgeMat };
   function setStoneMaterialVariants({ black, white } = {}) {
-    if (black?.physical) {
-      blackFaceMat.dispose(); blackEdgeMat.dispose();
-      ({ face: blackFaceMat, edge: blackEdgeMat } = buildStoneMats(true, black.physical));
-    }
-    if (white?.physical) {
-      whiteFaceMat.dispose(); whiteEdgeMat.dispose();
-      ({ face: whiteFaceMat, edge: whiteEdgeMat } = buildStoneMats(false, white.physical));
-    }
+    if (blackFaceMat !== defaultBlackMats.face) { blackFaceMat.dispose(); blackEdgeMat.dispose(); }
+    ({ face: blackFaceMat, edge: blackEdgeMat } =
+      black?.physical ? buildStoneMats(true, black.physical) : defaultBlackMats);
+    if (whiteFaceMat !== defaultWhiteMats.face) { whiteFaceMat.dispose(); whiteEdgeMat.dispose(); }
+    ({ face: whiteFaceMat, edge: whiteEdgeMat } =
+      white?.physical ? buildStoneMats(false, white.physical) : defaultWhiteMats);
     // 生成済みの石へ反映（makeStone と同じマテリアル配列順 = [側面, 上面cap, 下面cap]）
     for (const { group } of stoneMap.values()) {
       const [upper, lower] = group.children;
@@ -724,6 +729,8 @@ export function createBoardView(container, onCell, textureUrl = "./textures/boar
     applyEffects,
     setEffectsEnabled(on) { effectsEnabled = !!on; },
     setStoneMaterialVariants, // 石マテリアルのバリアント差し替え（比較ビルド issue #9）
+    setFlipTiming,            // めくりタイミングのライブ差し替え（次のめくりから有効）
+    getFlipTiming,            // CDP検証用の現在値読み取り
     setReducedMotion(on) { reducedMotion = on === true; }, // OS設定由来の抑制（トグルとは独立）
     // 盤面の明るさ(0..1)を露出に反映する。0.5で基準露出（現状の見た目）、
     // 0で-1段(×0.5)・1で+1段(×2)の指数マッピング（露出は乗算的な量のため知覚的に等間隔になる）。
