@@ -1,9 +1,13 @@
 // 比較ビルドのPWA経路（設定モーダル→比較ビルドボタン）とlocalStorage永続化のE2E検証：
 //   ①localStorage 未設定・URL無しで起動：設定→比較ビルドボタンでパネルが出る（PWAでもURL無しで到達可）
-//   ②パネル切替時に localStorage["reversi.variantSelection"] に選択が保存される
+//   ②パネル切替時に localStorage["reversi.variantSelection"] に「変えたテーマだけ」が保存される
+//     （既定値のテーマ・触っていないテーマ・URL由来のテーマは保存に混ざらない＝焼き込み更新が届く）
 //   ③同じオリジンでURL無しで再起動：保存値が起動時に適用される（パネルを?debug=1で開くとその値が入っている）
 //   ④URL指定あり×保存値あり：URL指定が優先されるが、localStorage の保存値は書き換えられない
+//     さらに、URL指定で来たテーマを別テーマに切り替えても URL 由来の値は保存に混ざらない
 //   ⑤URLを外して再起動：保存値に戻る
+//   ⑥パネル閉じる導線：×ボタンでパネルが消える／設定モーダルの比較ビルドボタンはトグル動作
+//   ⑦既定値へ戻すとキーが保存から削除される（将来の既定値更新が保存に上書きされない）
 // devserver(8765) / check-variants.mjs(8772) と衝突しないポート 8773 / CDP 9233 を使う。
 import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
@@ -108,15 +112,19 @@ const OBSERVE = `({
       && r1b.opened === true && r1b.panel === true && r1b.select === "current" && r1b.settingsOpen === false,
       { r1a, r1b });
 
-    // ② パネルで切替→localStorage に保存される（正確な JSON も検証）
+    // ② パネルで placeSound を mass に切替→保存には placeSound:mass だけが入り、
+    //    他テーマ（既定値）は混ざらない＝焼き込み更新への保険が効いた状態。
     const r2 = await evalIn(send, `(() => {
       const s = document.querySelector('#variant-panel select[data-theme="placeSound"]');
       s.value = 'mass'; s.dispatchEvent(new Event('change', { bubbles: true }));
       return { select: s.value, stored: localStorage.getItem('reversi.variantSelection') };
     })()`);
     const r2parsed = r2.stored ? JSON.parse(r2.stored) : null;
-    check("② パネル切替が localStorage に保存される（placeSound:mass）",
-      r2.select === "mass" && r2parsed?.placeSound === "mass", { r2, parsed: r2parsed });
+    const r2keys = r2parsed ? Object.keys(r2parsed) : [];
+    check("② パネル切替時：変えたテーマだけが保存される（他テーマは混ざらない）",
+      r2.select === "mass" && r2parsed?.placeSound === "mass"
+        && r2keys.length === 1 && r2keys[0] === "placeSound",
+      { r2, parsed: r2parsed, keys: r2keys });
 
     // ③ URL無しで再起動：保存値 mass が起動時に適用され、?debug=1 で開くと select=mass になっている
     await goto(`${BASE}/`);
@@ -126,19 +134,68 @@ const OBSERVE = `({
     check("③ URL無し再起動：保存値が起動時に適用（?debug=1でselect=mass）",
       r3a !== null && r3b.panel === true && r3b.select === "mass", { storedOnPlain: r3a, debugPanel: r3b });
 
-    // ④ URL指定あり×保存値あり：URL指定が勝ち、localStorage は書き換えられない
-    await goto(`${BASE}/?variant=placeSound:current&debug=1`);
-    const r4 = await evalIn(send, OBSERVE);
-    const r4parsed = r4.stored ? JSON.parse(r4.stored) : null;
-    check("④ URL指定はパネルに反映、しかし localStorage は保存値のまま",
-      r4.panel === true && r4.select === "current" && r4parsed?.placeSound === "mass",
-      { r4, parsed: r4parsed });
+    // ④ URL指定あり×保存値あり：URL指定が勝ち、localStorage は書き換えられない。
+    //    さらに URL 由来のテーマ (stoneBlack) を別値に切り替えても、他テーマ (placeSound) は
+    //    URL由来の値 (current) が保存に混ざらない＝保存には stoneBlack だけ入るのを確認。
+    await goto(`${BASE}/?variant=placeSound:current,stoneBlack:current&debug=1`);
+    const r4a = await evalIn(send, OBSERVE);
+    const r4b = await evalIn(send, `(() => {
+      const s = document.querySelector('#variant-panel select[data-theme="stoneBlack"]');
+      s.value = 'piano'; s.dispatchEvent(new Event('change', { bubbles: true }));
+      const stored = JSON.parse(localStorage.getItem('reversi.variantSelection') || '{}');
+      return { stored, keys: Object.keys(stored) };
+    })()`);
+    check("④ URL指定はパネルに反映、しかし localStorage は URL由来のテーマを保存に混ぜない",
+      r4a.panel === true && r4a.select === "current"
+        && r4b.stored.stoneBlack === "piano" && r4b.stored.placeSound === "mass"
+        && r4b.keys.length === 2, // stoneBlack (パネル操作) と placeSound (③で保存済) の2キーだけ
+      { r4a, r4b });
 
-    // ⑤ URLを外して再起動：保存値 mass に戻る
+    // ⑤ URLを外して再起動：保存値（placeSound:mass, stoneBlack:piano）で立ち上がる
     await goto(`${BASE}/?debug=1`);
-    const r5 = await evalIn(send, OBSERVE);
-    check("⑤ URL指定を外して再起動：保存値(mass)に戻る",
-      r5.panel === true && r5.select === "mass", r5);
+    const r5 = await evalIn(send, `({ ...${OBSERVE},
+      stoneBlackSelect: document.querySelector('#variant-panel select[data-theme="stoneBlack"]')?.value ?? null,
+    })`);
+    check("⑤ URL指定を外して再起動：保存値(mass+piano)で立ち上がる",
+      r5.panel === true && r5.select === "mass" && r5.stoneBlackSelect === "piano", r5);
+
+    // ⑥ 閉じる導線：×ボタンでパネルが閉じる／設定モーダルの比較ビルドボタンはトグル動作。
+    await goto(`${BASE}/`);
+    const r6 = await evalIn(send, `(() => {
+      const q = (sel) => document.querySelector(sel);
+      const isOpen = () => !!document.getElementById('variant-panel');
+      const openViaSettings = () => {
+        document.getElementById('gear-btn').click();
+        document.getElementById('open-variants').click();
+      };
+      openViaSettings();
+      const opened1 = isOpen();
+      // 内部の×で閉じる
+      q('#variant-panel .vp-close').click();
+      const closedByX = !isOpen();
+      // 再度開いてから比較ビルドボタンを再押下＝トグルで閉じる
+      openViaSettings();
+      const opened2 = isOpen();
+      document.getElementById('gear-btn').click();
+      document.getElementById('open-variants').click();
+      const closedByToggle = !isOpen();
+      return { opened1, closedByX, opened2, closedByToggle };
+    })()`);
+    check("⑥ 閉じる導線：×ボタンで閉じる／比較ビルドボタンはトグル",
+      r6.opened1 && r6.closedByX && r6.opened2 && r6.closedByToggle, r6);
+
+    // ⑦ 既定値へ戻すとキーが保存から削除される（保存の肥大と将来既定値更新への上書きを防ぐ）。
+    await goto(`${BASE}/?debug=1`);
+    const r7 = await evalIn(send, `(() => {
+      const p = document.querySelector('#variant-panel select[data-theme="placeSound"]');
+      p.value = 'current'; p.dispatchEvent(new Event('change', { bubbles: true }));
+      const b = document.querySelector('#variant-panel select[data-theme="stoneBlack"]');
+      b.value = 'current'; b.dispatchEvent(new Event('change', { bubbles: true }));
+      const stored = JSON.parse(localStorage.getItem('reversi.variantSelection') || '{}');
+      return { stored, keys: Object.keys(stored) };
+    })()`);
+    check("⑦ 既定値へ戻すとキーが保存から削除される（空オブジェクトになる）",
+      r7.keys.length === 0, r7);
 
     const cap = await send("Page.captureScreenshot", { format: "png" });
     writeFileSync("/tmp/reversi-variants-pwa.png", Buffer.from(cap.result.data, "base64"));

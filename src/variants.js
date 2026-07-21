@@ -73,14 +73,38 @@ export function loadStoredSelection(storage) {
 }
 
 // バリアント選択を localStorage に保存する（純粋・失敗を握りつぶす）。
-// パネル・UIで切り替えた瞬間だけ呼ぶ。URL指定で起動しただけでは呼ばれない
-// （URL指定はその場限りの再現で、保存を汚さないため）。
+// 通常はテーマ単位で部分更新する updateStoredSelection を使い、これは
+// 全上書きが必要なテスト・移行等のためだけに残す。
 // storage不在・容量超過等でも例外は投げない＝保存失敗で対局を止めない。
 export function saveStoredSelection(selection, storage) {
   try {
     storage?.setItem?.(VARIANT_STORAGE_KEY, JSON.stringify(selection));
   } catch {
     /* プライベートモード・容量超過等は無視（バリアント選択は失っても致命的でない） */
+  }
+}
+
+// パネルで実際に変更された1テーマだけを、既存の保存にマージ更新する（純粋・失敗を握りつぶす）。
+// 目的：
+//   ①URL指定で起動時に効いたテーマの値を保存に混ぜない（パネルで触っていないテーマは残さない）。
+//   ②既定値へ戻したテーマは保存から削除し、将来の既定値更新（焼き込みで案が入れ替わる時）が
+//     保存値に上書きされずユーザーへ届くようにする。
+// 未登録テーマ・不正バリアントIDは無視（保存を汚さない）。
+export function updateStoredSelection(themes, themeId, variantId, storage) {
+  const theme = themes.find((t) => t.id === themeId);
+  if (!theme) return; // 未登録テーマは無視
+  if (!theme.variants.some((v) => v.id === variantId)) return; // 不正バリアントIDは無視
+  const stored = loadStoredSelection(storage);
+  const next = { ...stored };
+  if (variantId === theme.defaultId) {
+    delete next[themeId]; // 既定値へ戻したキーは保存から抜く
+  } else {
+    next[themeId] = variantId;
+  }
+  try {
+    storage?.setItem?.(VARIANT_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    /* プライベートモード・容量超過等は無視 */
   }
 }
 

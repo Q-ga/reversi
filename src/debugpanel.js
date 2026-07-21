@@ -13,34 +13,49 @@ const PANEL_CSS = `
   background: rgba(10,10,11,.92); border: 1px solid #3a3320; border-radius: 10px;
   padding: 10px 12px; color: #ece3cf; font-size: 12px; max-width: 250px;
   box-shadow: 0 6px 18px rgba(0,0,0,.6); }
-#variant-panel h3 { margin: 0 0 2px; font-size: 12px; color: #d9b75d; letter-spacing: 1px; }
+#variant-panel h3 { margin: 0 0 2px; font-size: 12px; color: #d9b75d; letter-spacing: 1px;
+  padding-right: 18px; /* 閉じるボタンぶんの余白 */ }
 #variant-panel .vp-note { margin: 0 0 4px; font-size: 10px; color: #9c9276; }
 #variant-panel .vp-row { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
 #variant-panel .vp-row label { flex: 1; color: #9c9276; }
 #variant-panel select { background: #15130d; color: #ece3cf; border: 1px solid #3a3320;
   border-radius: 6px; padding: 4px 6px; font-size: 12px; max-width: 130px; }
+#variant-panel .vp-close { position: absolute; top: 4px; right: 6px; width: 22px; height: 22px;
+  background: transparent; border: 0; color: #9c9276; font-size: 16px; line-height: 1;
+  cursor: pointer; padding: 0; }
+#variant-panel .vp-close:hover { color: #ece3cf; }
 `;
 
 // パネルを生成して document.body に取り付ける。
 // registry: variants.js のレジストリ／selection: resolve 済みの選択（全テーマぶん）。
-// onApply: 選択変更時に呼ぶライブ適用コールバック（(selection) => void）。
+// onApply: 選択変更時に呼ぶライブ適用コールバック（(selection, changedThemeId) => void）。
 // 省略時（旧呼び出し互換・テスト用）はリロード方式にフォールバックする。
-// 通常UI（設定→比較ビルドボタン）からは繰り返し呼ばれ得るため、既存のパネル・スタイルは
-// 事前に取り除いてから作り直す（増殖・スタイル重複防止）。?debug=1 起動時は1回きり。
+// 通常UI（設定→比較ビルドボタン）からは繰り返し呼ばれ得るため、既存のパネルDOMは事前に
+// 取り除いてから作り直す（増殖防止）。style は不変なので既存があればそのまま使い回す。
 export function mountDebugPanel(registry, selection, doc = document, onApply = null) {
   doc.getElementById("variant-panel")?.remove();
-  doc.getElementById("variant-panel-style")?.remove();
-
-  const style = doc.createElement("style");
-  style.id = "variant-panel-style";
-  style.textContent = PANEL_CSS;
-  doc.head.appendChild(style);
+  if (!doc.getElementById("variant-panel-style")) {
+    const style = doc.createElement("style");
+    style.id = "variant-panel-style";
+    style.textContent = PANEL_CSS;
+    doc.head.appendChild(style);
+  }
 
   const panel = doc.createElement("div");
   panel.id = "variant-panel";
+  panel.style.position = "fixed"; // .vp-close の absolute の基準点
   const title = doc.createElement("h3");
   title.textContent = "比較ビルド";
   panel.appendChild(title);
+  // 閉じるボタン（×）：設定モーダル経由で開いた通常UIから閉じる導線として必須。
+  // ?debug=1 起動時にも同じUIで、押されたら Panel を DOM から抜くだけ。
+  const closeBtn = doc.createElement("button");
+  closeBtn.className = "vp-close";
+  closeBtn.type = "button";
+  closeBtn.setAttribute("aria-label", "比較ビルドを閉じる");
+  closeBtn.textContent = "×";
+  closeBtn.addEventListener("click", () => panel.remove());
+  panel.appendChild(closeBtn);
   if (onApply) {
     const note = doc.createElement("div");
     note.className = "vp-note";
@@ -68,8 +83,11 @@ export function mountDebugPanel(registry, selection, doc = document, onApply = n
     select.addEventListener("change", () => {
       current = { ...current, [theme.id]: select.value };
       if (onApply) {
-        // ライブ適用（対局を保つ）＋URLだけ静かに同期
-        try { onApply(current); } catch {} // 審査UIの不調で対局を巻き込まない
+        // ライブ適用（対局を保つ）＋URLだけ静かに同期。
+        // 第2引数の theme.id は「今回変更されたテーマID」＝保存を1テーマだけ部分更新する
+        // ための情報（呼び出し側で URL 由来の値を保存に混ぜないため）。旧互換のため
+        // 第2引数を無視する呼び出し側でも動く。
+        try { onApply(current, theme.id); } catch {} // 審査UIの不調で対局を巻き込まない
         syncSelectionToUrl(registry, current, doc.defaultView);
       } else {
         // 旧方式：URLを書き換えてリロードし全体を再初期化する

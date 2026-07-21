@@ -13,7 +13,7 @@ import * as audio from "./audio.js";
 import { loadSettings, saveSettings } from "./settings.js";
 import {
   registry, isDebugMode, readVariantParams,
-  loadStoredSelection, saveStoredSelection, resolveStartupSelection,
+  loadStoredSelection, updateStoredSelection, resolveStartupSelection,
 } from "./variants.js";
 import { registerStoneThemes, resolveStoneVariants } from "./theme_stone.js";
 import { FLIP_TIMING_THEME } from "./theme_timing.js";
@@ -622,12 +622,16 @@ function applyVariantSelection(sel) {
     view.setFlipTiming(registry.variantOf("flipTiming", sel)?.timing);
   }
 }
-// パネルからのライブ切替：ライブ適用したうえで localStorage に保存する。
-// パネル操作＝「これで確定して続ける」の意思表明なので、次回起動時に保持されてほしい。
-// URL指定で起動しただけでは保存しない（保存を汚さない）＝ここに集約する。
-function persistAndApplyVariantSelection(sel) {
+// パネルからのライブ切替：ライブ適用したうえで、実際に変更された1テーマだけを
+// localStorage の保存へマージ更新する（updateStoredSelection）。
+//   ①URL指定で来ただけ・触っていないテーマの値を保存に混ぜない。
+//   ②既定値へ戻したテーマは保存から抜く＝将来の既定値更新（焼き込み）が保存に負けない。
+// 第2引数を渡さない旧経路（テスト・?debug=1 起動時の初期適用等）では保存は行わない。
+function persistAndApplyVariantSelection(sel, changedThemeId) {
   applyVariantSelection(sel);
-  saveStoredSelection(sel, globalThis.localStorage);
+  if (changedThemeId) {
+    updateStoredSelection(registry.list(), changedThemeId, sel[changedThemeId], globalThis.localStorage);
+  }
 }
 applyVariantSelection(variantSelection);
 // 切替パネルは ?debug=1 のときだけ自動生成する（フラグ無しではDOMに存在しない）。
@@ -636,10 +640,15 @@ if (isDebugMode(location.search)) {
   mountDebugPanel(registry, variantSelection, document, persistAndApplyVariantSelection);
 }
 // 設定モーダル最下部の「比較ビルド」ボタン：PWAとしてインストールした場合でも到達できる
-// 検収用の入口。押下でパネルをマウントし、設定モーダルは閉じる（ライフサイクル分離）。
-// mountDebugPanel 側で既存パネルを取り除いてから再生成するので、繰り返し押しても増殖しない。
+// 検収用の入口。トグル動作：既にパネルが出ていれば閉じる、そうでなければマウント。
+// 設定モーダルはどちらの場合も閉じる（ライフサイクル分離）。
 $("open-variants").addEventListener("click", () => {
   $("overlay-settings").classList.remove("active");
+  const existing = document.getElementById("variant-panel");
+  if (existing) {
+    existing.remove();
+    return;
+  }
   mountDebugPanel(registry, variantSelection, document, persistAndApplyVariantSelection);
 });
 
