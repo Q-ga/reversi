@@ -25,8 +25,14 @@ const PANEL_CSS = `
 // registry: variants.js のレジストリ／selection: resolve 済みの選択（全テーマぶん）。
 // onApply: 選択変更時に呼ぶライブ適用コールバック（(selection) => void）。
 // 省略時（旧呼び出し互換・テスト用）はリロード方式にフォールバックする。
+// 通常UI（設定→比較ビルドボタン）からは繰り返し呼ばれ得るため、既存のパネル・スタイルは
+// 事前に取り除いてから作り直す（増殖・スタイル重複防止）。?debug=1 起動時は1回きり。
 export function mountDebugPanel(registry, selection, doc = document, onApply = null) {
+  doc.getElementById("variant-panel")?.remove();
+  doc.getElementById("variant-panel-style")?.remove();
+
   const style = doc.createElement("style");
+  style.id = "variant-panel-style";
   style.textContent = PANEL_CSS;
   doc.head.appendChild(style);
 
