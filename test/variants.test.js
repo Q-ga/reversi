@@ -3,7 +3,23 @@ import assert from "node:assert/strict";
 import {
   createRegistry, parseVariantParam, readVariantParams,
   normalizeSelection, buildVariantParam, isDebugMode,
+  loadStoredSelection, saveStoredSelection, resolveStartupSelection,
+  updateStoredSelection, VARIANT_STORAGE_KEY,
 } from "../src/variants.js";
+
+// ============ localStorage 相当のインメモリスタブ ============
+// settings.test.js と同じ流儀：get/set/例外を注入して境界の入力を検証する。
+function memStorage(initial = {}, opts = {}) {
+  const map = new Map(Object.entries(initial));
+  return {
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => {
+      if (opts.throwOnSet) throw new Error("quota");
+      map.set(k, String(v));
+    },
+    _dump: () => Object.fromEntries(map),
+  };
+}
 
 // テスト用のテーマ定義（比較ビルドのダミー2テーマ）
 const THEME_DEMO = Object.freeze({
@@ -168,4 +184,130 @@ test("registry: 登録済みテーマは凍結されており外から書き換�
   const t = reg.get("demo");
   assert.throws(() => { "use strict"; t.label = "改竄"; }, TypeError);
   assert.throws(() => { "use strict"; t.variants.push({ id: "z", label: "不正" }); }, TypeError);
+});
+
+// ============ loadStoredSelection ============
+
+test("loadStoredSelection: 正常JSONを { theme: variantId } として返す", () => {
+  const st = memStorage({ [VARIANT_STORAGE_KEY]: JSON.stringify({ demo: "b", snd: "y" }) });
+  assert.deepEqual(loadStoredSelection(st), { demo: "b", snd: "y" });
+});
+
+test("loadStoredSelection: 値なし・空・壊れたJSON・非オブジェクトは空オブジェクト", () => {
+  assert.deepEqual(loadStoredSelection(memStorage()), {});
+  assert.deepEqual(loadStoredSelection(memStorage({ [VARIANT_STORAGE_KEY]: "" })), {});
+  assert.deepEqual(loadStoredSelection(memStorage({ [VARIANT_STORAGE_KEY]: "{broken" })), {});
+  assert.deepEqual(loadStoredSelection(memStorage({ [VARIANT_STORAGE_KEY]: JSON.stringify(42) })), {});
+  assert.deepEqual(loadStoredSelection(memStorage({ [VARIANT_STORAGE_KEY]: JSON.stringify(null) })), {});
+});
+
+test("loadStoredSelection: storage不在（undefined）でも例外を投げず空オブジェクト", () => {
+  assert.deepEqual(loadStoredSelection(undefined), {});
+  assert.deepEqual(loadStoredSelection(null), {});
+});
+
+// ============ saveStoredSelection ============
+
+test("saveStoredSelection: 正常時に JSON 文字列を書き込む", () => {
+  const st = memStorage();
+  saveStoredSelection({ demo: "b" }, st);
+  assert.equal(st._dump()[VARIANT_STORAGE_KEY], JSON.stringify({ demo: "b" }));
+});
+
+test("saveStoredSelection: storage不在・setItem失敗でも例外を投げない", () => {
+  // storage 不在
+  assert.doesNotThrow(() => saveStoredSelection({ demo: "b" }, undefined));
+  assert.doesNotThrow(() => saveStoredSelection({ demo: "b" }, null));
+  // 容量超過等
+  const st = memStorage({}, { throwOnSet: true });
+  assert.doesNotThrow(() => saveStoredSelection({ demo: "b" }, st));
+});
+
+// ============ resolveStartupSelection ============
+
+test("resolveStartupSelection: URL指定 > 保存値 > 既定値の優先順位", () => {
+  // URLで demo:b（有効）、保存で snd:y（有効）→ 両方適用
+  const sel = resolveStartupSelection([THEME_DEMO, THEME_SND], { demo: "b" }, { snd: "y" });
+  assert.deepEqual(sel, { demo: "b", snd: "y" });
+});
+
+test("resolveStartupSelection: 同じテーマに URL・保存の両方がある場合は URL が勝つ", () => {
+  const sel = resolveStartupSelection([THEME_DEMO], { demo: "a" }, { demo: "b" });
+  assert.deepEqual(sel, { demo: "a" });
+});
+
+test("resolveStartupSelection: URL指定が無効なテーマは保存値へ、それも無効なら既定へ", () => {
+  // demo: URL は "zzz"（無効）だが保存 "b"（有効）→ "b"
+  // snd: URL/保存とも無効 → 既定 "x"
+  const sel = resolveStartupSelection(
+    [THEME_DEMO, THEME_SND],
+    { demo: "zzz", snd: "unknown" },
+    { demo: "b" },
+  );
+  assert.deepEqual(sel, { demo: "b", snd: "x" });
+});
+
+test("resolveStartupSelection: URL・保存とも指定なしなら全テーマ既定値", () => {
+  assert.deepEqual(
+    resolveStartupSelection([THEME_DEMO, THEME_SND], {}, {}),
+    { demo: "a", snd: "x" },
+  );
+});
+
+test("resolveStartupSelection: 未登録テーマの保存値は無視される（焼き込みで消えた案への保険）", () => {
+  const sel = resolveStartupSelection([THEME_DEMO], {}, { demo: "b", ghost: "gone" });
+  assert.deepEqual(sel, { demo: "b" });
+});
+
+test("resolveStartupSelection: 引数が非オブジェクトでも例外を投げず既定値を返す", () => {
+  assert.deepEqual(
+    resolveStartupSelection([THEME_DEMO, THEME_SND], null, "garbage"),
+    { demo: "a", snd: "x" },
+  );
+});
+
+// ============ updateStoredSelection ============
+// パネルで実際に変えた1テーマだけを部分更新する（他テーマは触らない＝URL指定で来た値は混ざらない）。
+// 既定値と一致するキーは保存から削除する（焼き込みで既定値が更新されたときに保存値が届く）。
+
+test("updateStoredSelection: 空の保存に非既定値を書き込むと該当キーが追加される", () => {
+  const st = memStorage();
+  updateStoredSelection([THEME_DEMO, THEME_SND], "demo", "b", st);
+  assert.deepEqual(JSON.parse(st._dump()[VARIANT_STORAGE_KEY]), { demo: "b" });
+});
+
+test("updateStoredSelection: 既定値へ戻すと該当キーが削除される（将来の既定変更が届く）", () => {
+  const st = memStorage({ [VARIANT_STORAGE_KEY]: JSON.stringify({ demo: "b", snd: "y" }) });
+  updateStoredSelection([THEME_DEMO, THEME_SND], "demo", "a", st); // "a" は既定
+  assert.deepEqual(JSON.parse(st._dump()[VARIANT_STORAGE_KEY]), { snd: "y" });
+});
+
+test("updateStoredSelection: 他のテーマの保存値は保護される（URL由来の値を汚さない）", () => {
+  // URL指定で snd:y が起動時に効いた前提。保存には snd キーは無い。
+  // パネルで demo だけ変える→snd は保存に混ざらない。
+  const st = memStorage();
+  updateStoredSelection([THEME_DEMO, THEME_SND], "demo", "b", st);
+  assert.deepEqual(JSON.parse(st._dump()[VARIANT_STORAGE_KEY]), { demo: "b" });
+  // 既に snd:y が localStorage に居るケースでも、demo の更新は snd を触らない
+  const st2 = memStorage({ [VARIANT_STORAGE_KEY]: JSON.stringify({ snd: "y" }) });
+  updateStoredSelection([THEME_DEMO, THEME_SND], "demo", "b", st2);
+  assert.deepEqual(JSON.parse(st2._dump()[VARIANT_STORAGE_KEY]), { snd: "y", demo: "b" });
+});
+
+test("updateStoredSelection: 未登録テーマIDの指定は無視（保存を汚さない）", () => {
+  const st = memStorage({ [VARIANT_STORAGE_KEY]: JSON.stringify({ demo: "b" }) });
+  updateStoredSelection([THEME_DEMO], "ghost", "gone", st);
+  assert.deepEqual(JSON.parse(st._dump()[VARIANT_STORAGE_KEY]), { demo: "b" });
+});
+
+test("updateStoredSelection: 登録済みテーマ・非既定ID以外は保存に書かない（不正IDは無視）", () => {
+  const st = memStorage();
+  updateStoredSelection([THEME_DEMO], "demo", "zzz", st); // "zzz" はバリアントに無い
+  assert.equal(st._dump()[VARIANT_STORAGE_KEY], undefined);
+});
+
+test("updateStoredSelection: storage不在・setItem失敗でも例外を投げない", () => {
+  assert.doesNotThrow(() => updateStoredSelection([THEME_DEMO], "demo", "b", undefined));
+  const st = memStorage({}, { throwOnSet: true });
+  assert.doesNotThrow(() => updateStoredSelection([THEME_DEMO], "demo", "b", st));
 });

@@ -1,5 +1,5 @@
 // オフライン対応のサービスワーカー（アプリシェルをキャッシュ）。
-const CACHE = "reversi-v21";
+const CACHE = "reversi-v22";
 const ASSETS = [
   "./",
   "./index.html",

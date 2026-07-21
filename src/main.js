@@ -11,7 +11,10 @@ import { statsForUser, headToHead } from "./stats.js";
 import { buildCSV, buildJSON } from "./exporter.js";
 import * as audio from "./audio.js";
 import { loadSettings, saveSettings } from "./settings.js";
-import { registry, isDebugMode } from "./variants.js";
+import {
+  registry, isDebugMode, readVariantParams,
+  loadStoredSelection, updateStoredSelection, resolveStartupSelection,
+} from "./variants.js";
 import { registerStoneThemes, resolveStoneVariants } from "./theme_stone.js";
 import { FLIP_TIMING_THEME } from "./theme_timing.js";
 import { mountDebugPanel } from "./debugpanel.js";
@@ -595,7 +598,14 @@ registerFlipThemes(registry);         // めくり音（#7）：基音層（質�
 registerGameoverTheme(registry);      // 終局音（#8）：豪華化バリアント。定義は theme_gameover.js
 registerStoneThemes(registry);        // 石マテリアル（#9）：黒=漆黒クリアコート／白=パール磁器。定義は theme_stone.js
 registry.register(FLIP_TIMING_THEME); // めくりタイミング（#10）：4プリセット。適用は startMatch の createBoardView
-let variantSelection = registry.resolve(location.search);
+// 起動時の選択解決：URL指定 > localStorage 保存値 > 既定値（テーマ単位で優先順位が働く）。
+// URL指定はその場限りの再現（保存を汚さない）、保存値はパネル操作で書き戻す（下記 persistAndApply）。
+// レジストリに無いテーマ・バリアントIDは各段で弾かれ、最終的に既定値へ落ちる（焼き込みで案が消えた保険）。
+let variantSelection = resolveStartupSelection(
+  registry.list(),
+  readVariantParams(location.search),
+  loadStoredSelection(globalThis.localStorage),
+);
 
 // 選択を全テーマへ一括適用する（起動時＋切替パネルのライブ切替の両方から呼ぶ）。
 // 対局状態（match/state/view の盤面）には一切触れない＝対局の途中で切り替えても
@@ -612,10 +622,34 @@ function applyVariantSelection(sel) {
     view.setFlipTiming(registry.variantOf("flipTiming", sel)?.timing);
   }
 }
-applyVariantSelection(variantSelection);
-// 切替パネルは ?debug=1 のときだけ生成する（フラグ無しではDOMに存在しない）
-if (isDebugMode(location.search)) {
-  mountDebugPanel(registry, variantSelection, document, applyVariantSelection);
+// パネルからのライブ切替：ライブ適用したうえで、実際に変更された1テーマだけを
+// localStorage の保存へマージ更新する（updateStoredSelection）。
+//   ①URL指定で来ただけ・触っていないテーマの値を保存に混ぜない。
+//   ②既定値へ戻したテーマは保存から抜く＝将来の既定値更新（焼き込み）が保存に負けない。
+// 第2引数を渡さない旧経路（テスト・?debug=1 起動時の初期適用等）では保存は行わない。
+function persistAndApplyVariantSelection(sel, changedThemeId) {
+  applyVariantSelection(sel);
+  if (changedThemeId) {
+    updateStoredSelection(registry.list(), changedThemeId, sel[changedThemeId], globalThis.localStorage);
+  }
 }
+applyVariantSelection(variantSelection);
+// 切替パネルは ?debug=1 のときだけ自動生成する（フラグ無しではDOMに存在しない）。
+// PWA/通常UIからは下の「設定モーダル → 比較ビルド」ボタンで同じ関数を呼び出す。
+if (isDebugMode(location.search)) {
+  mountDebugPanel(registry, variantSelection, document, persistAndApplyVariantSelection);
+}
+// 設定モーダル最下部の「比較ビルド」ボタン：PWAとしてインストールした場合でも到達できる
+// 検収用の入口。トグル動作：既にパネルが出ていれば閉じる、そうでなければマウント。
+// 設定モーダルはどちらの場合も閉じる（ライフサイクル分離）。
+$("open-variants").addEventListener("click", () => {
+  $("overlay-settings").classList.remove("active");
+  const existing = document.getElementById("variant-panel");
+  if (existing) {
+    existing.remove();
+    return;
+  }
+  mountDebugPanel(registry, variantSelection, document, persistAndApplyVariantSelection);
+});
 
 showScreen("menu");

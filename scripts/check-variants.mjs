@@ -110,6 +110,9 @@ const OBSERVE = `({
     //    slow=1 で window.__view を公開させ、check-place-sound.mjs と同じ座標投影で盤をクリックする。
     //    発音フックはナビゲーション前に仕込む（AudioBufferSourceNode.start のバッファ長で音を同定。
     //    着石音の長さ：current=420ms／mass=550ms——gen-audio.mjs の識別子コメント参照）。
+    // ⑤のパネル切替で localStorage にバリアント選択が保存されているので、⑥の「初手は current で
+    // 鳴る」前提を揃えるため保存値をクリアする（PWA用の永続化＝check-variants-pwa.mjs で検証）。
+    await evalIn(send, `localStorage.removeItem('reversi.variantSelection')`);
     await send("Page.addScriptToEvaluateOnNewDocument", { source: `
       window.__sndLog = [];
       window.__err = []; addEventListener('error', (e) => window.__err.push(String(e.message || e.error)));
